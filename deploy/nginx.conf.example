@@ -1,5 +1,15 @@
 # Example Nginx reverse proxy configuration for Rankd.
 # Place in /etc/nginx/sites-available/rankd.conf and symlink to sites-enabled.
+#
+# Nginx Proxy Manager (NPM) users:
+#   `limit_req_zone` is only valid in the `http {}` context and CANNOT be placed
+#   in NPM's Proxy Host "Advanced" tab (`server {}` context). Instead:
+#     1. Put the `limit_req_zone` lines below into `/data/nginx/custom/http_top.conf`
+#        on your NPM container/host.
+#     2. Put `client_max_body_size 64k;` and the `/api/auth/` + `/api/` `location`
+#        blocks (with `limit_req`) in the Proxy Host's Advanced tab.
+#     3. Leave NPM's HSTS toggle OFF if Rankd's `SecurityHeadersMiddleware` is active
+#        (automatically enabled when AUTH_URL uses https://) to avoid duplicate headers.
 
 limit_req_zone $binary_remote_addr zone=rankd_api:10m rate=20r/s;
 limit_req_zone $binary_remote_addr zone=rankd_auth:10m rate=5r/s;

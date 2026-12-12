@@ -51,16 +51,19 @@ def main() -> None:
         assert spa.status_code == 200 and "<div id=\"root\">" in spa.text
         print("  [OK] Compiled React SPA served at /")
 
-        # 3. Clean 0-game initial state + template catalog
+        # 3. Unauthenticated read lockdown, then clean 0-game initial state + template catalog
+        assert client.get("/api/games").status_code == 401
+        assert client.get("/api/game-templates").status_code == 401
+        print("  [OK] Unauthenticated read endpoints return 401")
+
+        # 4. Switch to admin and verify clean 0-game state + 6 templates, then create two games
+        switch_persona(client, "admin")
         games_initial = client.get("/api/games").json()
         assert games_initial == [], f"Expected 0 initial games, got {len(games_initial)}"
         templates = client.get("/api/game-templates").json()
         tpl_keys = {t["key"] for t in templates}
         assert {"squad_weighted", "high_score", "time_trial", "season_points", "tournament", "custom"} == tpl_keys
         print("  [OK] Clean 0-game initial state & 6 game templates verified")
-
-        # 4. Switch to admin and create two games: Squad Weighted Average & Custom ASC Time Trial
-        switch_persona(client, "admin")
         users = client.get("/api/admin/users").json()
         by_user = {u["username"]: u["id"] for u in users}
 

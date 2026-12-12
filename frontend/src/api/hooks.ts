@@ -63,29 +63,31 @@ export function useGameTemplates() {
   });
 }
 
-export function useGames() {
+export function useGames(enabled = true) {
   return useQuery({
     queryKey: ["games"],
     queryFn: () => apiFetch<Game[]>("/api/games"),
+    enabled,
   });
 }
 
-export function useLeaderboard(slug: string | undefined, timeframe: Timeframe) {
+export function useLeaderboard(slug: string | undefined, timeframe: Timeframe, enabled = true) {
   return useQuery({
     queryKey: ["leaderboard", slug, timeframe],
     queryFn: () =>
       apiFetch<LeaderboardResponse>(
         `/api/games/${encodeURIComponent(slug ?? "")}/leaderboard?timeframe=${timeframe}`
       ),
-    enabled: Boolean(slug),
+    enabled: enabled && Boolean(slug),
   });
 }
 
-export function useMySubmissions(gameId?: string) {
+export function useMySubmissions(gameId?: string, enabled = true) {
   const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
   return useQuery({
     queryKey: ["submissions", "mine", gameId ?? "all"],
     queryFn: () => apiFetch<Submission[]>(`/api/submissions/mine${qs}`),
+    enabled,
   });
 }
 

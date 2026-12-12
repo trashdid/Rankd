@@ -28,9 +28,10 @@ function StatusBadge({ status }: { status: Submission["status"] }) {
 }
 
 export function SubmitPage() {
-  const { data: auth } = useAuthMe();
-  const { data: games } = useGames();
-  const { data: submissions, isLoading } = useMySubmissions();
+  const { data: auth, isLoading: authLoading } = useAuthMe();
+  const isAuthenticated = Boolean(auth?.user);
+  const { data: games } = useGames(isAuthenticated);
+  const { data: submissions, isLoading } = useMySubmissions(undefined, isAuthenticated);
   const updateSub = useUpdateSubmission();
   const deleteSub = useDeleteSubmission();
 
@@ -39,7 +40,11 @@ export function SubmitPage() {
   const [editNotes, setEditNotes] = useState("");
   const [rowError, setRowError] = useState<string | null>(null);
 
-  if (!auth?.user) {
+  if (authLoading) {
+    return <div className="py-16 text-center text-sm text-slate-400">Loading…</div>;
+  }
+
+  if (!isAuthenticated) {
     return (
       <div className="mx-auto max-w-lg rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
         <h1 className="text-xl font-bold text-white">Sign in to Submit Scores</h1>
