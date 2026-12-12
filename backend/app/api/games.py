@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.serializers import game_to_out, game_to_rules
-from app.auth.dependencies import get_current_user_optional
+from app.auth.dependencies import require_user
 from app.config import Settings, get_settings
 from app.db.models import Game, ScoreSubmission, Team, TeamMember, User
 from app.db.session import get_db
@@ -38,7 +38,9 @@ router = APIRouter(tags=["games"])
 
 
 @router.get("/game-templates", response_model=list[GameTemplateOut])
-async def list_game_templates() -> list[GameTemplateOut]:
+async def list_game_templates(
+    _: User = Depends(require_user),
+) -> list[GameTemplateOut]:
     return [
         GameTemplateOut(
             key=t.key,
@@ -59,10 +61,10 @@ async def list_game_templates() -> list[GameTemplateOut]:
 async def list_games(
     include_inactive: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
-    viewer: User | None = Depends(get_current_user_optional),
+    viewer: User = Depends(require_user),
 ) -> list[GameOut]:
     stmt = select(Game).order_by(Game.created_at.asc(), Game.name.asc())
-    if not (include_inactive and viewer is not None and viewer.is_admin):
+    if not (include_inactive and viewer.is_admin):
         stmt = stmt.where(Game.is_active.is_(True))
     res = await db.execute(stmt)
     return [game_to_out(g) for g in res.scalars().all()]
@@ -72,11 +74,11 @@ async def list_games(
 async def get_game(
     slug: str,
     db: AsyncSession = Depends(get_db),
-    viewer: User | None = Depends(get_current_user_optional),
+    viewer: User = Depends(require_user),
 ) -> GameOut:
     res = await db.execute(select(Game).where(Game.slug == slug))
     game = res.scalar_one_or_none()
-    if game is None or (not game.is_active and not (viewer is not None and viewer.is_admin)):
+    if game is None or (not game.is_active and not viewer.is_admin):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
     return game_to_out(game)
 
@@ -87,11 +89,11 @@ async def get_leaderboard(
     timeframe: Timeframe = Query(default="all"),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    viewer: User | None = Depends(get_current_user_optional),
+    viewer: User = Depends(require_user),
 ) -> LeaderboardOut:
     game_res = await db.execute(select(Game).where(Game.slug == slug))
     game = game_res.scalar_one_or_none()
-    if game is None or (not game.is_active and not (viewer is not None and viewer.is_admin)):
+    if game is None or (not game.is_active and not viewer.is_admin):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
 
     teams_res = await db.execute(
@@ -105,12 +107,23 @@ async def get_leaderboard(
     bounds = compute_timeframe_bounds(timeframe, tz_name=settings.app_timezone, now=now)
 
     subs_stmt = (
-        select(ScoreSubmission)
+        select(
+            ScoreSubmission.id,
+            ScoreSubmission.user_id,
+            ScoreSubmission.team_id,
+            ScoreSubmission.score,
+            ScoreSubmission.weight,
+            ScoreSubmission.played_at,
+            ScoreSubmission.notes,
+            ScoreSubmission.extra_data,
+            User.username,
+            User.display_name,
+        )
+        .join(User, ScoreSubmission.user_id == User.id)
         .where(
             ScoreSubmission.game_id == game.id,
             ScoreSubmission.status == "approved",
         )
-        .options(selectinload(ScoreSubmission.user))
     )
     if bounds is not None:
         start_utc, end_utc = bounds
@@ -118,8 +131,12 @@ async def get_leaderboard(
             ScoreSubmission.played_at >= start_utc,
             ScoreSubmission.played_at < end_utc,
         )
+    subs_stmt = subs_stmt.order_by(
+        ScoreSubmission.played_at.desc(),
+        ScoreSubmission.id.desc(),
+    ).limit(settings.leaderboard_max_submissions)
     subs_res = await db.execute(subs_stmt)
-    subs_orm = list(subs_res.scalars().all())
+    subs_rows = subs_res.all()
 
     user_team_map: dict[object, tuple[object, str]] = {}
     team_infos: list[TeamInfo] = []
@@ -148,12 +165,12 @@ async def get_leaderboard(
             )
 
     submission_records: list[SubmissionRecord] = []
-    for s in subs_orm:
+    for s in subs_rows:
         if s.user_id not in players_by_id:
             players_by_id[s.user_id] = PlayerInfo(
                 user_id=s.user_id,
-                username=s.user.username,
-                display_name=s.user.display_name,
+                username=s.username,
+                display_name=s.display_name,
                 team_id=None,
                 team_name=None,
             )

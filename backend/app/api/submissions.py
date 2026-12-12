@@ -5,12 +5,13 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.serializers import compute_edit_window, parse_game_config, submission_to_out
 from app.auth.dependencies import require_user
+from app.config import Settings, get_settings
 from app.db.models import Game, ScoreSubmission, TeamMember, User
 from app.db.session import get_db
 from app.schemas.dto import GameConfig, SubmissionCreate, SubmissionOut, SubmissionUpdate
@@ -189,8 +190,24 @@ async def list_my_submissions(
 async def create_submission(
     payload: SubmissionCreate,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     current_user: User = Depends(require_user),
 ) -> SubmissionOut:
+    if settings.submission_rate_limit_per_minute > 0:
+        window_start = datetime.now(UTC) - timedelta(minutes=1)
+        count_res = await db.execute(
+            select(func.count(ScoreSubmission.id)).where(
+                ScoreSubmission.user_id == current_user.id,
+                ScoreSubmission.created_at >= window_start,
+            )
+        )
+        recent_count = count_res.scalar_one()
+        if recent_count >= settings.submission_rate_limit_per_minute:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many submissions. Please wait a minute before submitting again.",
+                headers={"Retry-After": "60"},
+            )
     game_res = await db.execute(select(Game).where(Game.id == payload.game_id))
     game = game_res.scalar_one_or_none()
     if game is None or not game.is_active:

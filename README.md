@@ -68,6 +68,7 @@ Rankd ships as a **single stateless container image** bundling both the compiled
 Rankd binds to `127.0.0.1:8000` by default and expects to sit behind a TLS-terminating reverse proxy (such as Nginx, Caddy, or Traefik):
 
 1. Start from [`deploy/nginx.conf.example`](deploy/nginx.conf.example) to configure HTTPS, request rate limiting, `client_max_body_size 64k`, and `X-Forwarded-*` headers.
+   - **Nginx Proxy Manager (NPM)**: Place `limit_req_zone` directives in `/data/nginx/custom/http_top.conf` (`http {}` context) and place `client_max_body_size 64k;` plus the `limit_req` location blocks in the Proxy Host's **Advanced** tab (`server {}` context). Avoid enabling duplicate HSTS headers in NPM since Rankd emits `Strict-Transport-Security` automatically when `AUTH_URL` uses `https://`.
 2. Set `AUTH_URL=https://<your-rankd-domain>` and `DATABASE_URL` in `.env`.
 3. Set `FORWARDED_ALLOW_IPS` to the IP address or CIDR of your reverse proxy (defaults to `127.0.0.1,172.16.0.0/12` so host-local proxies reaching the container across Docker's bridge NAT are accepted).
 4. In `APP_ENV=production`, interactive OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled and `/api/health` redacts `migration_head`.

@@ -1,4 +1,4 @@
-import { PlusCircle, Sparkles, Trophy, Users } from "lucide-react";
+import { Lock, PlusCircle, Sparkles, Trophy, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthMe, useGames, useLeaderboard } from "../api/hooks";
@@ -19,8 +19,9 @@ const TIMEFRAMES: { key: Timeframe; label: string }[] = [
 export function LeaderboardPage() {
   const { slug } = useParams<{ slug?: string }>();
   const navigate = useNavigate();
-  const { data: auth } = useAuthMe();
-  const { data: games, isLoading: gamesLoading } = useGames();
+  const { data: auth, isLoading: authLoading } = useAuthMe();
+  const isAuthenticated = Boolean(auth?.user);
+  const { data: games, isLoading: gamesLoading } = useGames(isAuthenticated);
 
   const [timeframe, setTimeframe] = useState<Timeframe>("all");
   const [activeTab, setActiveTab] = useState<"teams" | "individuals">("teams");
@@ -29,7 +30,37 @@ export function LeaderboardPage() {
   const activeGame =
     games?.find((g) => g.slug === slug) ?? (games && games.length > 0 ? games[0] : undefined);
 
-  const { data: leaderboard, isLoading: lbLoading } = useLeaderboard(activeGame?.slug, timeframe);
+  const { data: leaderboard, isLoading: lbLoading } = useLeaderboard(
+    activeGame?.slug,
+    timeframe,
+    isAuthenticated
+  );
+
+  if (authLoading) {
+    return <div className="py-16 text-center text-sm text-slate-400">Loading leaderboards…</div>;
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/30">
+          <Lock className="h-7 w-7" />
+        </div>
+        <h1 className="text-2xl font-bold text-white">Sign in to Rankd</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Authenticate to view leaderboards, team standings, and score submissions.
+        </p>
+        <div className="mt-6 flex justify-center">
+          <a
+            href="/api/auth/login"
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+          >
+            Sign in with Authentik
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   if (gamesLoading) {
     return <div className="py-16 text-center text-sm text-slate-400">Loading leaderboards…</div>;

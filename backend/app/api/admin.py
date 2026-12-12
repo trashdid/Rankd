@@ -18,6 +18,7 @@ from app.api.serializers import (
 )
 from app.api.submissions import validate_submission_against_game
 from app.auth.dependencies import require_admin
+from app.config import Settings, get_settings
 from app.db.models import Game, ScoreSubmission, Team, TeamMember, User
 from app.db.session import get_db
 from app.schemas.dto import (
@@ -54,12 +55,22 @@ async def admin_update_user(
     user_id: UUID,
     payload: AdminUserUpdate,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     admin: User = Depends(require_admin),
 ) -> UserOut:
     res = await db.execute(select(User).where(User.id == user_id))
     user = res.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if payload.is_admin is not None and not settings.dev_auth_bypass:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Administrator privileges are managed by Authentik group membership "
+                f"('{settings.authentik_admin_group}')."
+            ),
+        )
 
     if user.id == admin.id and (payload.is_disabled is True or payload.is_admin is False):
         raise HTTPException(

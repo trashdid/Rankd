@@ -44,6 +44,11 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
     assert body["database"] == "ok"
     assert body["migration_head"] == "0002_security_hardening"
 
+    # Unauthenticated read endpoints are locked down
+    assert (await client.get("/api/games")).status_code == 401
+    assert (await client.get("/api/game-templates")).status_code == 401
+
+    await _switch_persona(client, "alice")
     games = await client.get("/api/games")
     assert games.status_code == 200
     assert games.json() == []
@@ -827,3 +832,147 @@ async def test_f10_security_headers_inactive_game_visibility_and_prod_docs(
         monkeypatch.setenv("AUTH_URL", "http://testserver")
         get_settings.cache_clear()
         reset_health_cache()
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_read_endpoints_return_401(client: AsyncClient) -> None:
+    await _switch_persona(client, "admin")
+    g_resp = await client.post(
+        "/api/admin/games",
+        json={"slug": "auth-read-game", "name": "Auth Read Game"},
+        headers=CSRF_HEADERS,
+    )
+    assert g_resp.status_code == 201
+
+    client.cookies.clear()
+    assert (await client.get("/api/games")).status_code == 401
+    assert (await client.get("/api/games/auth-read-game")).status_code == 401
+    assert (await client.get("/api/games/auth-read-game/leaderboard")).status_code == 401
+    assert (await client.get("/api/game-templates")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_submission_rate_limit_enforced(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SUBMISSION_RATE_LIMIT_PER_MINUTE", "3")
+    get_settings.cache_clear()
+    try:
+        await _switch_persona(client, "admin")
+        g_resp = await client.post(
+            "/api/admin/games",
+            json={"slug": "rate-limit-game", "name": "Rate Limit Game"},
+            headers=CSRF_HEADERS,
+        )
+        assert g_resp.status_code == 201
+        game_id = g_resp.json()["id"]
+
+        await _switch_persona(client, "alice")
+        for i in range(3):
+            ok = await client.post(
+                "/api/submissions",
+                json={"game_id": game_id, "score": str(10 + i)},
+                headers=CSRF_HEADERS,
+            )
+            assert ok.status_code == 201
+
+        limited = await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "99"},
+            headers=CSRF_HEADERS,
+        )
+        assert limited.status_code == 429
+        assert limited.headers.get("Retry-After") == "60"
+
+        # Rate limit is per-user: Bob can still submit
+        await _switch_persona(client, "bob")
+        bob_ok = await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "50"},
+            headers=CSRF_HEADERS,
+        )
+        assert bob_ok.status_code == 201
+    finally:
+        monkeypatch.delenv("SUBMISSION_RATE_LIMIT_PER_MINUTE", raising=False)
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_is_admin_managed_by_authentik_when_oidc_active(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _switch_persona(client, "admin")
+    users = (await client.get("/api/admin/users")).json()
+    alice_id = next(u["id"] for u in users if u["username"] == "alice")
+
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "false")
+    get_settings.cache_clear()
+    try:
+        # Mutating is_admin is rejected when OIDC is active
+        denied = await client.patch(
+            f"/api/admin/users/{alice_id}",
+            json={"is_admin": True},
+            headers=CSRF_HEADERS,
+        )
+        assert denied.status_code == 400
+        assert "Authentik" in denied.json()["detail"]
+
+        # Local overrides (is_disabled, revoke_sessions) still work
+        ok = await client.patch(
+            f"/api/admin/users/{alice_id}",
+            json={"is_disabled": True, "revoke_sessions": True},
+            headers=CSRF_HEADERS,
+        )
+        assert ok.status_code == 200
+        assert ok.json()["is_disabled"] is True
+    finally:
+        monkeypatch.setenv("DEV_AUTH_BYPASS", "true")
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_leaderboard_respects_max_submissions_limit(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LEADERBOARD_MAX_SUBMISSIONS", "2")
+    get_settings.cache_clear()
+    try:
+        await _switch_persona(client, "admin")
+        g_resp = await client.post(
+            "/api/admin/games",
+            json={
+                "slug": "bounded-lb",
+                "name": "Bounded LB",
+                "individual_strategy": "sum",
+                "teams_enabled": False,
+            },
+            headers=CSRF_HEADERS,
+        )
+        assert g_resp.status_code == 201
+        game_id = g_resp.json()["id"]
+
+        await _switch_persona(client, "alice")
+        now = datetime.now(UTC)
+        for offset_min, score in [(30, "10"), (20, "20"), (10, "30")]:
+            r = await client.post(
+                "/api/submissions",
+                json={
+                    "game_id": game_id,
+                    "score": score,
+                    "played_at": (now - timedelta(minutes=offset_min)).isoformat(),
+                },
+                headers=CSRF_HEADERS,
+            )
+            assert r.status_code == 201
+
+        lb = (await client.get("/api/games/bounded-lb/leaderboard")).json()
+        assert len(lb["individuals"]) == 1
+        assert lb["individuals"][0]["submission_count"] == 2
+        # Most recent 2 submissions (30 + 20 = 50), oldest (10) excluded by ceiling
+        assert Decimal(lb["individuals"][0]["score"]) == Decimal("50.00")
+    finally:
+        monkeypatch.delenv("LEADERBOARD_MAX_SUBMISSIONS", raising=False)
+        get_settings.cache_clear()

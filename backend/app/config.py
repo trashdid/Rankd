@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     session_max_age_seconds: int = 60 * 60 * 24 * 14
 
     max_request_body_bytes: int = 65_536
+    submission_rate_limit_per_minute: int = 10
+    leaderboard_max_submissions: int = 10_000
     leaderboard_max_inline_submissions: int = 25
     db_pool_size: int = 5
     db_max_overflow: int = 10
