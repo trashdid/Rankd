@@ -1,0 +1,38 @@
+# Default production deployment: stateless unified Rankd container (Frontend + Backend)
+# connected to your own external PostgreSQL database via DATABASE_URL.
+#
+# To also run a bundled PostgreSQL container locally, merge the override file:
+#   docker compose -f docker-compose.yml -f docker-compose.bundled-db.yml up -d
+
+services:
+  rankd:
+    image: ${RANKD_IMAGE:-ghcr.io/trashdid/rankd:latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
+    ports:
+      - "127.0.0.1:${RANKD_PORT:-8000}:8000"
+    # Uncomment if your PostgreSQL database runs directly on the Docker host OS
+    # (then point DATABASE_URL at host.docker.internal:5432):
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      DEV_AUTH_BYPASS: ${DEV_AUTH_BYPASS:-false}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      AUTH_ISSUER: ${AUTH_ISSUER:?set AUTH_ISSUER in .env}
+      AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:?set AUTH_CLIENT_ID in .env}
+      AUTH_CLIENT_SECRET: ${AUTH_CLIENT_SECRET:?set AUTH_CLIENT_SECRET in .env}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in .env}
+      AUTH_URL: ${AUTH_URL:?set AUTH_URL in .env}
+      AUTHENTIK_ADMIN_GROUP: ${AUTHENTIK_ADMIN_GROUP:-leaderboard-admins}
+      APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}

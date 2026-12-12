@@ -1,0 +1,45 @@
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ..:/workspaces/Rankd:cached
+      - rankd-venv:/workspaces/Rankd/backend/.venv
+      - rankd-node-modules:/workspaces/Rankd/frontend/node_modules
+    command: sleep infinity
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      DEV_AUTH_BYPASS: "true"
+      SEED_DEMO_DATA: "true"
+      DATABASE_URL: postgresql+asyncpg://rankd:rankd@postgres:5432/rankd
+      TEST_DATABASE_URL: postgresql+asyncpg://rankd:rankd@postgres:5432/rankd_test
+      AUTH_URL: http://localhost:5173
+      AUTH_SECRET: dev-local-secret-do-not-use-in-production-32chars
+      AUTHENTIK_ADMIN_GROUP: leaderboard-admins
+      APP_TIMEZONE: UTC
+      UV_LINK_MODE: copy
+
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rankd
+      POSTGRES_PASSWORD: rankd
+      POSTGRES_DB: rankd
+    volumes:
+      - rankd-pgdata:/var/lib/postgresql
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rankd -d rankd"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  rankd-venv:
+  rankd-node-modules:
+  rankd-pgdata:

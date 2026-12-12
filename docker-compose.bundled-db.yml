@@ -1,0 +1,50 @@
+# Optional override that adds an isolated PostgreSQL 19 container for self-contained installs:
+#   docker compose -f docker-compose.yml -f docker-compose.bundled-db.yml up -d
+
+services:
+  rankd:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - rankd_egress
+      - rankd_db
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-rankd}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rankd}}
+
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /run/postgresql:rw,nosuid,nodev,size=16m
+    mem_limit: 512m
+    pids_limit: 200
+    networks:
+      - rankd_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rankd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-rankd}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rankd} -d ${POSTGRES_DB:-rankd}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+networks:
+  rankd_egress:
+    driver: bridge
+  rankd_db:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:
