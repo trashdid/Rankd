@@ -226,7 +226,7 @@ export function useAdminUpdateGame() {
       payload,
     }: {
       id: string;
-      payload: Partial<Omit<GameCreateInput, "slug">>;
+      payload: Partial<GameCreateInput>;
     }) =>
       apiFetch<Game>(`/api/admin/games/${id}`, {
         method: "PATCH",

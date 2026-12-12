@@ -2,6 +2,7 @@ import { LogIn, LogOut, PlusCircle, Shield, Trophy, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuthMe, useDevPersonas, useDevSwitch, useLogout } from "../api/hooks";
+import { RankdLogo } from "./RankdLogo";
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -59,10 +60,11 @@ export function Layout({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2 text-lg font-bold tracking-tight text-white">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm shadow-indigo-500/30">
-                <Trophy className="h-4 w-4" />
-              </span>
+            <Link
+              to="/"
+              className="group flex items-center gap-2.5 text-lg font-bold tracking-tight text-white"
+            >
+              <RankdLogo className="h-9 w-9 shrink-0 drop-shadow-sm transition-transform duration-200 group-hover:scale-105" />
               <span>Rankd</span>
             </Link>
 

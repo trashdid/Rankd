@@ -128,6 +128,7 @@ class GameCreate(BaseModel):
 class GameUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    slug: str | None = Field(default=None, min_length=2, max_length=64, pattern=r"^[a-z0-9-]+$")
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     template_key: str | None = Field(default=None, max_length=32)

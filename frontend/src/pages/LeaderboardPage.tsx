@@ -1,4 +1,4 @@
-import { PlusCircle, Sparkles, TrendingUp, Trophy, Users } from "lucide-react";
+import { PlusCircle, TrendingUp, Trophy, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuthMe, useEloLeaderboard, useGames, useLeaderboard } from "../api/hooks";
@@ -7,6 +7,8 @@ import {
   IndividualLeaderboardTable,
   TeamLeaderboardTable,
 } from "../components/LeaderboardTables";
+import { RankdLogo } from "../components/RankdLogo";
+import { SlidingTabs } from "../components/SlidingTabs";
 import { SubmitScoreModal } from "../components/SubmitScoreModal";
 import type { Timeframe } from "../types/api";
 import { formatRulesSummary } from "../utils/rules";
@@ -53,8 +55,8 @@ export function LeaderboardPage() {
   if (!games || games.length === 0) {
     return (
       <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/30">
-          <Sparkles className="h-7 w-7" />
+        <div className="mx-auto mb-4 flex justify-center">
+          <RankdLogo className="h-14 w-14 drop-shadow-md" />
         </div>
         <h1 className="text-2xl font-bold text-white">Welcome to Rankd</h1>
         <p className="mt-2 text-sm text-slate-400">
@@ -89,6 +91,20 @@ export function LeaderboardPage() {
 
   const effectiveTab = activeGame?.teams_enabled ? activeTab : "individuals";
 
+  const teamCount =
+    effectiveViewMode === "elo"
+      ? eloLeaderboard
+        ? eloLeaderboard.teams.length + eloLeaderboard.unranked_teams.length
+        : undefined
+      : leaderboard
+        ? leaderboard.teams.length + leaderboard.unranked_teams.length
+        : undefined;
+
+  const individualCount =
+    effectiveViewMode === "elo"
+      ? eloLeaderboard?.individuals.length
+      : leaderboard?.individuals.length;
+
   return (
     <div className="space-y-6">
       {/* Header Controls */}
@@ -120,32 +136,25 @@ export function LeaderboardPage() {
 
         <div className="flex flex-wrap items-center gap-3">
           {eloEnabled && (
-            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
-              <button
-                type="button"
-                onClick={() => setViewMode("scores")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                  effectiveViewMode === "scores"
-                    ? "bg-indigo-600 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <Trophy className="h-3.5 w-3.5" />
-                Scores
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("elo")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
-                  effectiveViewMode === "elo"
-                    ? "bg-emerald-600 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                <TrendingUp className="h-3.5 w-3.5" />
-                Elo Ratings
-              </button>
-            </div>
+            <SlidingTabs
+              ariaLabel="Leaderboard view mode"
+              value={effectiveViewMode}
+              onChange={setViewMode}
+              options={[
+                {
+                  value: "scores",
+                  label: "Scores",
+                  icon: <Trophy className="h-3.5 w-3.5" />,
+                  accent: "indigo",
+                },
+                {
+                  value: "elo",
+                  label: "Elo Ratings",
+                  icon: <TrendingUp className="h-3.5 w-3.5" />,
+                  accent: "emerald",
+                },
+              ]}
+            />
           )}
 
           {effectiveViewMode === "scores" && (
@@ -180,33 +189,45 @@ export function LeaderboardPage() {
         </div>
       </div>
 
-      {/* View Switcher (when teams enabled) */}
+      {/* Team / Individual Sliding Tab Switcher (when teams enabled) */}
       {activeGame?.teams_enabled && (
-        <div className="flex items-center gap-2 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setActiveTab("teams")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium ${
-              effectiveTab === "teams"
-                ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
-                : "bg-slate-900 text-slate-400"
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            Team Rankings
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("individuals")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium ${
-              effectiveTab === "individuals"
-                ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
-                : "bg-slate-900 text-slate-400"
-            }`}
-          >
-            <Trophy className="h-4 w-4" />
-            Individual Rankings
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SlidingTabs
+            ariaLabel="Leaderboard category"
+            size="md"
+            value={effectiveTab}
+            onChange={setActiveTab}
+            options={[
+              {
+                value: "teams",
+                label: effectiveViewMode === "elo" ? "Team Elo" : "Team Rankings",
+                icon: <Users className="h-4 w-4" />,
+                badge: teamCount,
+                accent: "emerald",
+              },
+              {
+                value: "individuals",
+                label: effectiveViewMode === "elo" ? "Individual Elo" : "Individual Rankings",
+                icon:
+                  effectiveViewMode === "elo" ? (
+                    <TrendingUp className="h-4 w-4" />
+                  ) : (
+                    <Trophy className="h-4 w-4" />
+                  ),
+                badge: individualCount,
+                accent: "indigo",
+              },
+            ]}
+          />
+          <span className="text-xs text-slate-400">
+            {effectiveViewMode === "elo"
+              ? effectiveTab === "teams"
+                ? "Click any team for rating history"
+                : "Click any player for rating history"
+              : effectiveTab === "teams"
+                ? "Click any team for math breakdown"
+                : "Click any player for submissions"}
+          </span>
         </div>
       )}
 
@@ -233,24 +254,17 @@ export function LeaderboardPage() {
               </span>
             </div>
 
-            {eloLeaderboard.game.teams_enabled ? (
-              <div className="grid gap-6 lg:grid-cols-2">
-                <section className={effectiveTab === "teams" ? "block" : "hidden lg:block"}>
-                  <div className="mb-3 flex items-center justify-between">
-                    <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                      <Users className="h-4 w-4 text-emerald-400" />
-                      Team Elo Rankings
-                    </h2>
-                    <span className="text-xs text-slate-400">Click any team for rating history</span>
-                  </div>
-                  <TeamEloTable
-                    game={eloLeaderboard.game}
-                    teams={eloLeaderboard.teams}
-                    unrankedTeams={eloLeaderboard.unranked_teams}
-                  />
-                </section>
-
-                <section className={effectiveTab === "individuals" ? "block" : "hidden lg:block"}>
+            {eloLeaderboard.game.teams_enabled && effectiveTab === "teams" ? (
+              <section>
+                <TeamEloTable
+                  game={eloLeaderboard.game}
+                  teams={eloLeaderboard.teams}
+                  unrankedTeams={eloLeaderboard.unranked_teams}
+                />
+              </section>
+            ) : (
+              <section>
+                {!eloLeaderboard.game.teams_enabled && (
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="flex items-center gap-2 text-base font-semibold text-white">
                       <TrendingUp className="h-4 w-4 text-indigo-400" />
@@ -260,21 +274,7 @@ export function LeaderboardPage() {
                       Click any player for rating history
                     </span>
                   </div>
-                  <IndividualEloTable
-                    game={eloLeaderboard.game}
-                    entries={eloLeaderboard.individuals}
-                  />
-                </section>
-              </div>
-            ) : (
-              <section>
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                    <TrendingUp className="h-4 w-4 text-indigo-400" />
-                    Individual Elo Rankings
-                  </h2>
-                  <span className="text-xs text-slate-400">Click any player for rating history</span>
-                </div>
+                )}
                 <IndividualEloTable
                   game={eloLeaderboard.game}
                   entries={eloLeaderboard.individuals}
@@ -285,24 +285,17 @@ export function LeaderboardPage() {
         )
       ) : lbLoading || !leaderboard ? (
         <div className="py-12 text-center text-sm text-slate-400">Calculating standings…</div>
-      ) : leaderboard.game.teams_enabled ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className={effectiveTab === "teams" ? "block" : "hidden lg:block"}>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                <Users className="h-4 w-4 text-emerald-400" />
-                Team Rankings
-              </h2>
-              <span className="text-xs text-slate-400">Click any team for math breakdown</span>
-            </div>
-            <TeamLeaderboardTable
-              game={leaderboard.game}
-              teams={leaderboard.teams}
-              unrankedTeams={leaderboard.unranked_teams}
-            />
-          </section>
-
-          <section className={effectiveTab === "individuals" ? "block" : "hidden lg:block"}>
+      ) : leaderboard.game.teams_enabled && effectiveTab === "teams" ? (
+        <section>
+          <TeamLeaderboardTable
+            game={leaderboard.game}
+            teams={leaderboard.teams}
+            unrankedTeams={leaderboard.unranked_teams}
+          />
+        </section>
+      ) : (
+        <section>
+          {!leaderboard.game.teams_enabled && (
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-base font-semibold text-white">
                 <Trophy className="h-4 w-4 text-indigo-400" />
@@ -310,21 +303,7 @@ export function LeaderboardPage() {
               </h2>
               <span className="text-xs text-slate-400">Click any player for submissions</span>
             </div>
-            <IndividualLeaderboardTable
-              game={leaderboard.game}
-              entries={leaderboard.individuals}
-            />
-          </section>
-        </div>
-      ) : (
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-              <Trophy className="h-4 w-4 text-indigo-400" />
-              Individual Rankings
-            </h2>
-            <span className="text-xs text-slate-400">Click any player for submissions</span>
-          </div>
+          )}
           <IndividualLeaderboardTable
             game={leaderboard.game}
             entries={leaderboard.individuals}

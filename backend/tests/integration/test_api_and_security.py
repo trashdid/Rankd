@@ -1454,3 +1454,152 @@ async def test_oidc_spa_forces_server_side_redirect_when_unauthenticated(
         monkeypatch.delenv("AUTH_ISSUER", raising=False)
         monkeypatch.delenv("AUTH_CLIENT_ID", raising=False)
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_admin_edit_game_settings_slug_and_recalculation(client: AsyncClient) -> None:
+    await _switch_persona(client, "admin")
+
+    # Create two games so we can verify slug uniqueness conflict handling on edit
+    g1_resp = await client.post(
+        "/api/admin/games",
+        json={
+            "slug": "sprint-original",
+            "name": "Sprint Original",
+            "description": "Initial description",
+            "score_direction": "DESC",
+            "individual_strategy": "average",
+            "teams_enabled": True,
+            "team_strategy": "unweighted_average",
+            "config": {
+                "score_unit": "pts",
+                "decimals": 2,
+                "min_score": 0,
+                "max_score": 100,
+                "min_submissions_per_player": 1,
+                "min_active_members_per_team": 1,
+                "exclude_inactive_members": True,
+                "team_attribution_mode": "current_roster",
+                "edit_window_hours": 24,
+                "auto_approve": True,
+                "require_notes": False,
+                "max_submissions_per_day": None,
+                "elo_enabled": False,
+                "elo_initial_rating": 1200,
+                "elo_k_factor": 32,
+                "custom_fields": [],
+            },
+        },
+        headers=CSRF_HEADERS,
+    )
+    assert g1_resp.status_code == 201
+    game_id = g1_resp.json()["id"]
+
+    g2_resp = await client.post(
+        "/api/admin/games",
+        json={"slug": "taken-slug", "name": "Other Game"},
+        headers=CSRF_HEADERS,
+    )
+    assert g2_resp.status_code == 201
+
+    # Submit scores from alice (10) and bob (50)
+    await _switch_persona(client, "alice")
+    assert (
+        await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "10"},
+            headers=CSRF_HEADERS,
+        )
+    ).status_code == 201
+
+    await _switch_persona(client, "bob")
+    assert (
+        await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "50"},
+            headers=CSRF_HEADERS,
+        )
+    ).status_code == 201
+
+    # Initially DESC -> bob (#1) beats alice (#2)
+    lb_before = await client.get("/api/games/sprint-original/leaderboard?timeframe=all")
+    assert lb_before.status_code == 200
+    assert lb_before.json()["individuals"][0]["username"] == "bob"
+
+    # Admin tries to rename slug to an already-taken slug -> 409 Conflict
+    await _switch_persona(client, "admin")
+    conflict_resp = await client.patch(
+        f"/api/admin/games/{game_id}",
+        json={"slug": "taken-slug"},
+        headers=CSRF_HEADERS,
+    )
+    assert conflict_resp.status_code == 409
+
+    # Admin edits all game settings including slug, direction (ASC), Elo, bounds & custom fields
+    patch_resp = await client.patch(
+        f"/api/admin/games/{game_id}",
+        json={
+            "slug": "sprint-renamed",
+            "name": "Sprint Renamed",
+            "description": "Updated rules",
+            "score_direction": "ASC",
+            "individual_strategy": "best",
+            "teams_enabled": False,
+            "team_strategy": "sum",
+            "config": {
+                "score_unit": "sec",
+                "decimals": 1,
+                "min_score": 1,
+                "max_score": 500,
+                "min_submissions_per_player": 1,
+                "min_active_members_per_team": 1,
+                "exclude_inactive_members": False,
+                "team_attribution_mode": "submission_snapshot",
+                "edit_window_hours": 12,
+                "auto_approve": False,
+                "require_notes": True,
+                "max_submissions_per_day": 3,
+                "elo_enabled": True,
+                "elo_initial_rating": 1500,
+                "elo_k_factor": 24,
+                "custom_fields": [
+                    {
+                        "key": "track",
+                        "label": "Track",
+                        "field_type": "select",
+                        "required": True,
+                        "options": ["Circuit A", "Circuit B"],
+                    }
+                ],
+            },
+        },
+        headers=CSRF_HEADERS,
+    )
+    assert patch_resp.status_code == 200
+    updated = patch_resp.json()
+    assert updated["slug"] == "sprint-renamed"
+    assert updated["name"] == "Sprint Renamed"
+    assert updated["score_direction"] == "ASC"
+    assert updated["individual_strategy"] == "best"
+    assert updated["teams_enabled"] is False
+    assert updated["config"]["score_unit"] == "sec"
+    assert updated["config"]["decimals"] == 1
+    assert updated["config"]["elo_enabled"] is True
+    assert updated["config"]["elo_initial_rating"] == 1500
+    assert updated["config"]["elo_k_factor"] == 24
+    assert updated["config"]["max_submissions_per_day"] == 3
+    assert len(updated["config"]["custom_fields"]) == 1
+
+    # Old slug 404s, new slug recalculates dynamically with ASC -> alice (10) now beats bob (50)
+    old_slug_resp = await client.get("/api/games/sprint-original/leaderboard?timeframe=all")
+    assert old_slug_resp.status_code == 404
+    lb_after = await client.get("/api/games/sprint-renamed/leaderboard?timeframe=all")
+    assert lb_after.status_code == 200
+    assert lb_after.json()["individuals"][0]["username"] == "alice"
+
+    # Elo endpoint now works on the updated slug with new initial rating and K-factor
+    elo_after = await client.get("/api/games/sprint-renamed/elo")
+    assert elo_after.status_code == 200
+    assert elo_after.json()["initial_rating"] == 1500
+    assert elo_after.json()["k_factor"] == 24
+    assert elo_after.json()["individuals"][0]["username"] == "alice"

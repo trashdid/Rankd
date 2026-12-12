@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Loader2, Lock, LogIn, Users } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, LogIn, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { AUTH_UNAUTHORIZED_EVENT } from "../api/client";
 import { useAuthMe, useDevPersonas, useDevSwitch } from "../api/hooks";
 import type { AuthMeResponse } from "../types/api";
+import { RankdLogo } from "./RankdLogo";
 
 const AUTO_REDIRECT_STORAGE_KEY = "rankd_oidc_auto_redirect_attempts";
 const AUTO_REDIRECT_WINDOW_MS = 10_000;
@@ -162,8 +163,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   return (
     <div className="mx-auto max-w-lg rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center">
-      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/30">
-        <Lock className="h-7 w-7" />
+      <div className="mx-auto mb-4 flex justify-center">
+        <RankdLogo className="h-14 w-14 drop-shadow-md" />
       </div>
       <h1 className="text-2xl font-bold text-white">Sign in to Rankd</h1>
       <p className="mt-2 text-sm text-slate-400">
