@@ -2,7 +2,6 @@ name: Test, Build & Publish GHCR Image
 
 on:
   push:
-    branches: ["main"]
     tags: ["v*.*.*"]
   pull_request:
     branches: ["main"]

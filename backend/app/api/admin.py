@@ -143,6 +143,8 @@ async def admin_update_game(
     if game is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
 
+    if payload.slug is not None:
+        game.slug = payload.slug
     if payload.name is not None:
         game.name = payload.name
     if payload.description is not None:
@@ -163,7 +165,14 @@ async def admin_update_game(
         game.is_active = payload.is_active
     game.updated_at = datetime.now(UTC)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A game with slug '{payload.slug}' already exists.",
+        ) from exc
     await db.refresh(game)
     return game_to_out(game)
 
