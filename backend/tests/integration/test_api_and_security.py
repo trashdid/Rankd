@@ -66,6 +66,7 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
     assert templates.status_code == 200
     keys = {t["key"] for t in templates.json()}
     assert {
+        "daily_challenge_elo",
         "squad_average",
         "squad_weighted",
         "high_score",

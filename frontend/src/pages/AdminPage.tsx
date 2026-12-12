@@ -48,6 +48,10 @@ const DEFAULT_CONFIG: GameConfig = {
   edit_window_hours: 24,
   auto_approve: true,
   require_notes: false,
+  max_submissions_per_day: null,
+  elo_enabled: false,
+  elo_initial_rating: 1200,
+  elo_k_factor: 32,
   custom_fields: [],
 };
 
@@ -416,6 +420,77 @@ function GamesBuilderTab() {
             </div>
           </div>
 
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={config.elo_enabled}
+                  onChange={(e) => setConfig({ ...config, elo_enabled: e.target.checked })}
+                  className="rounded border-slate-600 bg-slate-950 text-indigo-600"
+                />
+                <span>Enable daily multiplayer Elo skill ratings</span>
+              </label>
+              <span className="text-xs text-slate-400">
+                Tracks {teamsEnabled ? "both individuals and teams" : "individuals"} across daily
+                sessions
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Max Submissions / Day
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  placeholder="Unlimited"
+                  value={config.max_submissions_per_day ?? ""}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      max_submissions_per_day:
+                        e.target.value.trim() === "" ? null : Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Initial Elo Rating
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={5000}
+                  disabled={!config.elo_enabled}
+                  value={config.elo_initial_rating}
+                  onChange={(e) =>
+                    setConfig({ ...config, elo_initial_rating: Number(e.target.value) })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-40"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Elo K-Factor
+                </label>
+                <input
+                  type="number"
+                  min={4}
+                  max={128}
+                  disabled={!config.elo_enabled}
+                  value={config.elo_k_factor}
+                  onChange={(e) => setConfig({ ...config, elo_k_factor: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-40"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap gap-6 text-sm text-slate-300">
             <label className="inline-flex items-center gap-2">
               <input
@@ -511,6 +586,28 @@ function GamesBuilderTab() {
                 <div className="text-xs text-slate-400">{formatRulesSummary(g)}</div>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateGame.mutate({
+                      id: g.id,
+                      payload: {
+                        config: {
+                          ...g.config,
+                          elo_enabled: !g.config.elo_enabled,
+                        },
+                      },
+                    })
+                  }
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                    g.config.elo_enabled
+                      ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                  title="Toggle Elo skill ratings"
+                >
+                  {g.config.elo_enabled ? "Elo On" : "Elo Off"}
+                </button>
                 {g.teams_enabled && (
                   <button
                     type="button"

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -74,6 +74,10 @@ class GameConfig(BaseModel):
     edit_window_hours: int = Field(default=24, ge=0, le=720)
     auto_approve: bool = True
     require_notes: bool = False
+    max_submissions_per_day: int | None = Field(default=None, ge=1, le=100)
+    elo_enabled: bool = False
+    elo_initial_rating: int = Field(default=1200, ge=100, le=5000)
+    elo_k_factor: int = Field(default=32, ge=4, le=128)
     custom_fields: list[CustomFieldDef] = Field(default_factory=list, max_length=20)
 
     @field_validator("min_score", "max_score")
@@ -349,6 +353,54 @@ class LeaderboardOut(BaseModel):
     individuals: list[IndividualEntryOut]
     teams: list[TeamEntryOut]
     unranked_teams: list[TeamEntryOut]
+
+
+class EloDayEventOut(BaseModel):
+    day: date
+    daily_score: Decimal
+    daily_rank: int
+    participant_count: int
+    rating_before: Decimal
+    rating_after: Decimal
+    delta: Decimal
+
+
+class EloIndividualEntryOut(BaseModel):
+    rank: int
+    user_id: UUID
+    username: str
+    display_name: str
+    team_id: UUID | None
+    team_name: str | None
+    rating: Decimal
+    delta: Decimal
+    peak_rating: Decimal
+    rated_days: int
+    daily_wins: int
+    history: list[EloDayEventOut]
+
+
+class EloTeamEntryOut(BaseModel):
+    rank: int | None
+    team_id: UUID
+    team_name: str
+    rating: Decimal
+    delta: Decimal
+    peak_rating: Decimal
+    rated_days: int
+    daily_wins: int
+    history: list[EloDayEventOut]
+
+
+class EloLeaderboardOut(BaseModel):
+    game: GameOut
+    initial_rating: int
+    k_factor: int
+    total_rated_individual_days: int
+    total_rated_team_days: int
+    individuals: list[EloIndividualEntryOut]
+    teams: list[EloTeamEntryOut]
+    unranked_teams: list[EloTeamEntryOut]
 
 
 class HealthOut(BaseModel):

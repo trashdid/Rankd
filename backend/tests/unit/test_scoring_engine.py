@@ -337,6 +337,7 @@ def test_timeframe_filtering_day_week_month_and_dst() -> None:
 def test_templates_catalog_complete() -> None:
     keys = {t.key for t in GAME_TEMPLATES}
     assert keys == {
+        "daily_challenge_elo",
         "squad_average",
         "squad_weighted",
         "high_score",

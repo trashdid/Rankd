@@ -4,6 +4,7 @@ import { apiFetch } from "./client";
 import type {
   AuthMeResponse,
   DevPersona,
+  EloLeaderboardResponse,
   Game,
   GameCreateInput,
   GameTemplate,
@@ -104,6 +105,17 @@ export function useLeaderboard(slug: string | undefined, timeframe: Timeframe, e
   });
 }
 
+export function useEloLeaderboard(slug: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ["elo-leaderboard", slug],
+    queryFn: () =>
+      apiFetch<EloLeaderboardResponse>(
+        `/api/games/${encodeURIComponent(slug ?? "")}/elo`
+      ),
+    enabled: enabled && Boolean(slug),
+  });
+}
+
 export function useMySubmissions(gameId?: string, enabled = true) {
   const qs = gameId ? `?game_id=${encodeURIComponent(gameId)}` : "";
   return useQuery({
@@ -129,6 +141,7 @@ export function useCreateSubmission() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
       void qc.invalidateQueries({ queryKey: ["submissions"] });
       void qc.invalidateQueries({ queryKey: ["admin", "submissions"] });
     },
@@ -151,6 +164,7 @@ export function useUpdateSubmission() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
       void qc.invalidateQueries({ queryKey: ["submissions"] });
       void qc.invalidateQueries({ queryKey: ["admin", "submissions"] });
     },
@@ -164,6 +178,7 @@ export function useDeleteSubmission() {
       apiFetch<void>(`/api/submissions/${id}`, { method: "DELETE" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
       void qc.invalidateQueries({ queryKey: ["submissions"] });
       void qc.invalidateQueries({ queryKey: ["admin", "submissions"] });
     },
@@ -221,6 +236,7 @@ export function useAdminUpdateGame() {
       void qc.invalidateQueries({ queryKey: ["games"] });
       void qc.invalidateQueries({ queryKey: ["admin", "games"] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -256,6 +272,7 @@ export function useAdminCreateTeam() {
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -268,6 +285,7 @@ export function useAdminDeleteTeam() {
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -297,6 +315,7 @@ export function useAdminAssignMember() {
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -319,6 +338,7 @@ export function useAdminUpdateMemberWeight() {
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -331,6 +351,7 @@ export function useAdminRemoveMember() {
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
     },
   });
 }
@@ -366,6 +387,7 @@ export function useAdminUpdateSubmission() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin", "submissions"] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
       void qc.invalidateQueries({ queryKey: ["submissions"] });
     },
   });
@@ -379,6 +401,7 @@ export function useAdminDeleteSubmission() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["admin", "submissions"] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      void qc.invalidateQueries({ queryKey: ["elo-leaderboard"] });
       void qc.invalidateQueries({ queryKey: ["submissions"] });
     },
   });

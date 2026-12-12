@@ -1,7 +1,8 @@
-import { PlusCircle, Sparkles, Trophy, Users } from "lucide-react";
+import { PlusCircle, Sparkles, TrendingUp, Trophy, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useAuthMe, useGames, useLeaderboard } from "../api/hooks";
+import { useAuthMe, useEloLeaderboard, useGames, useLeaderboard } from "../api/hooks";
+import { IndividualEloTable, TeamEloTable } from "../components/EloTables";
 import {
   IndividualLeaderboardTable,
   TeamLeaderboardTable,
@@ -24,16 +25,24 @@ export function LeaderboardPage() {
   const { data: games, isLoading: gamesLoading } = useGames(true);
 
   const [timeframe, setTimeframe] = useState<Timeframe>("day");
+  const [viewMode, setViewMode] = useState<"scores" | "elo">("scores");
   const [activeTab, setActiveTab] = useState<"teams" | "individuals">("teams");
   const [submitOpen, setSubmitOpen] = useState(false);
 
   const activeGame =
     games?.find((g) => g.slug === slug) ?? (games && games.length > 0 ? games[0] : undefined);
 
+  const eloEnabled = Boolean(activeGame?.config.elo_enabled);
+  const effectiveViewMode = eloEnabled ? viewMode : "scores";
+
   const { data: leaderboard, isLoading: lbLoading } = useLeaderboard(
     activeGame?.slug,
     timeframe,
-    true
+    effectiveViewMode === "scores"
+  );
+  const { data: eloLeaderboard, isLoading: eloLoading } = useEloLeaderboard(
+    activeGame?.slug,
+    eloEnabled && effectiveViewMode === "elo"
   );
 
   if (gamesLoading) {
@@ -110,22 +119,53 @@ export function LeaderboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
-            {TIMEFRAMES.map((tf) => (
+          {eloEnabled && (
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
               <button
-                key={tf.key}
                 type="button"
-                onClick={() => setTimeframe(tf.key)}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-                  timeframe === tf.key
+                onClick={() => setViewMode("scores")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                  effectiveViewMode === "scores"
                     ? "bg-indigo-600 text-white"
                     : "text-slate-400 hover:text-white"
                 }`}
               >
-                {tf.label}
+                <Trophy className="h-3.5 w-3.5" />
+                Scores
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => setViewMode("elo")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition ${
+                  effectiveViewMode === "elo"
+                    ? "bg-emerald-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <TrendingUp className="h-3.5 w-3.5" />
+                Elo Ratings
+              </button>
+            </div>
+          )}
+
+          {effectiveViewMode === "scores" && (
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf.key}
+                  type="button"
+                  onClick={() => setTimeframe(tf.key)}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                    timeframe === tf.key
+                      ? "bg-indigo-600 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {tf.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {auth?.user && activeGame && (
             <button
@@ -171,7 +211,79 @@ export function LeaderboardPage() {
       )}
 
       {/* Leaderboards */}
-      {lbLoading || !leaderboard ? (
+      {effectiveViewMode === "elo" ? (
+        eloLoading || !eloLeaderboard ? (
+          <div className="py-12 text-center text-sm text-slate-400">Calculating Elo ratings…</div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/40 px-4 py-2.5 text-xs text-slate-400">
+              <span>
+                Daily multiplayer Elo (includes today&apos;s in-progress scores) · Start{" "}
+                <strong className="text-slate-200">{eloLeaderboard.initial_rating}</strong> ·{" "}
+                <strong className="text-slate-200">K={eloLeaderboard.k_factor}</strong>
+              </span>
+              <span className="tabular-nums">
+                {eloLeaderboard.total_rated_individual_days} rated individual day
+                {eloLeaderboard.total_rated_individual_days === 1 ? "" : "s"}
+                {eloLeaderboard.game.teams_enabled
+                  ? ` · ${eloLeaderboard.total_rated_team_days} rated team day${
+                      eloLeaderboard.total_rated_team_days === 1 ? "" : "s"
+                    }`
+                  : ""}
+              </span>
+            </div>
+
+            {eloLeaderboard.game.teams_enabled ? (
+              <div className="grid gap-6 lg:grid-cols-2">
+                <section className={effectiveTab === "teams" ? "block" : "hidden lg:block"}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                      <Users className="h-4 w-4 text-emerald-400" />
+                      Team Elo Rankings
+                    </h2>
+                    <span className="text-xs text-slate-400">Click any team for rating history</span>
+                  </div>
+                  <TeamEloTable
+                    game={eloLeaderboard.game}
+                    teams={eloLeaderboard.teams}
+                    unrankedTeams={eloLeaderboard.unranked_teams}
+                  />
+                </section>
+
+                <section className={effectiveTab === "individuals" ? "block" : "hidden lg:block"}>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                      <TrendingUp className="h-4 w-4 text-indigo-400" />
+                      Individual Elo Rankings
+                    </h2>
+                    <span className="text-xs text-slate-400">
+                      Click any player for rating history
+                    </span>
+                  </div>
+                  <IndividualEloTable
+                    game={eloLeaderboard.game}
+                    entries={eloLeaderboard.individuals}
+                  />
+                </section>
+              </div>
+            ) : (
+              <section>
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                    <TrendingUp className="h-4 w-4 text-indigo-400" />
+                    Individual Elo Rankings
+                  </h2>
+                  <span className="text-xs text-slate-400">Click any player for rating history</span>
+                </div>
+                <IndividualEloTable
+                  game={eloLeaderboard.game}
+                  entries={eloLeaderboard.individuals}
+                />
+              </section>
+            )}
+          </div>
+        )
+      ) : lbLoading || !leaderboard ? (
         <div className="py-12 text-center text-sm text-slate-400">Calculating standings…</div>
       ) : leaderboard.game.teams_enabled ? (
         <div className="grid gap-6 lg:grid-cols-2">

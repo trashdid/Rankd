@@ -15,6 +15,7 @@ from app.config import Settings, get_settings
 from app.db.models import Game, ScoreSubmission, TeamMember, User
 from app.db.session import get_db
 from app.schemas.dto import GameConfig, SubmissionCreate, SubmissionOut, SubmissionUpdate
+from app.scoring.engine import compute_timeframe_bounds
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
 
@@ -149,6 +150,46 @@ def validate_submission_against_game(
     return sanitized
 
 
+async def _enforce_daily_submission_limit(
+    *,
+    db: AsyncSession,
+    game_id: UUID,
+    user_id: UUID,
+    played_at: datetime,
+    cfg: GameConfig,
+    tz_name: str,
+    exclude_submission_id: UUID | None = None,
+) -> None:
+    limit = cfg.max_submissions_per_day
+    if limit is None:
+        return
+    bounds = compute_timeframe_bounds("day", tz_name=tz_name, now=played_at)
+    assert bounds is not None
+    start_utc, end_utc = bounds
+    stmt = select(func.count(ScoreSubmission.id)).where(
+        ScoreSubmission.game_id == game_id,
+        ScoreSubmission.user_id == user_id,
+        ScoreSubmission.status != "rejected",
+        ScoreSubmission.played_at >= start_utc,
+        ScoreSubmission.played_at < end_utc,
+    )
+    if exclude_submission_id is not None:
+        stmt = stmt.where(ScoreSubmission.id != exclude_submission_id)
+    existing_count = (await db.execute(stmt)).scalar_one()
+    if existing_count >= limit:
+        if limit == 1:
+            detail = (
+                "You can only submit 1 score per day for this game. "
+                "Edit your existing submission instead."
+            )
+        else:
+            detail = f"You can submit at most {limit} scores per day for this game."
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=detail,
+        )
+
+
 async def _load_submission(db: AsyncSession, submission_id: UUID) -> ScoreSubmission | None:
     res = await db.execute(
         select(ScoreSubmission)
@@ -225,6 +266,14 @@ async def create_submission(
         extra_data=payload.extra_data,
         cfg=cfg,
     )
+    await _enforce_daily_submission_limit(
+        db=db,
+        game_id=game.id,
+        user_id=current_user.id,
+        played_at=played_at,
+        cfg=cfg,
+        tz_name=settings.app_timezone,
+    )
 
     membership_res = await db.execute(
         select(TeamMember).where(
@@ -258,6 +307,7 @@ async def update_submission(
     submission_id: UUID,
     payload: SubmissionUpdate,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     current_user: User = Depends(require_user),
 ) -> SubmissionOut:
     sub = await _load_submission(db, submission_id)
@@ -296,6 +346,16 @@ async def update_submission(
         extra_data=new_extra,
         cfg=cfg,
     )
+    if payload.played_at is not None:
+        await _enforce_daily_submission_limit(
+            db=db,
+            game_id=sub.game_id,
+            user_id=sub.user_id,
+            played_at=new_played_at,
+            cfg=cfg,
+            tz_name=settings.app_timezone,
+            exclude_submission_id=sub.id,
+        )
 
     sub.score = new_score
     sub.notes = new_notes.strip() if new_notes else None
