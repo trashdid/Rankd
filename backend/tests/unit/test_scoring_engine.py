@@ -13,7 +13,12 @@ from app.scoring.domain import (
     TeamInfo,
     TeamMemberInfo,
 )
-from app.scoring.engine import compute_leaderboard, filter_by_timeframe, round_score
+from app.scoring.engine import (
+    compute_leaderboard,
+    compute_timeframe_bounds,
+    filter_by_timeframe,
+    round_score,
+)
 from app.scoring.templates import GAME_TEMPLATES, get_template
 
 
@@ -276,23 +281,63 @@ def test_unranked_team_zero_submissions_and_submission_snapshot_mode() -> None:
     assert [t.team_name for t in res_snap.unranked_teams] == ["EmptyTeam"]
 
 
-def test_timeframe_filtering_month_and_week() -> None:
+def test_timeframe_filtering_day_week_month_and_dst() -> None:
     uid = uuid4()
-    # Thursday 2026-12-10 UTC (ISO week 50 of 2026; Monday is Dec 7)
+    # Thursday 2026-12-10 15:00 UTC (ISO week 50 of 2026; Monday is Dec 7)
     now = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
-    s_this_week = _mk_sub(uid, 10, played_at=datetime(2026, 12, 7, 0, 1, tzinfo=UTC))
+    s_today = _mk_sub(uid, 5, played_at=datetime(2026, 12, 10, 0, 0, tzinfo=UTC))
+    s_yesterday_same_week = _mk_sub(uid, 10, played_at=datetime(2026, 12, 9, 23, 59, tzinfo=UTC))
     s_last_week_same_month = _mk_sub(uid, 20, played_at=datetime(2026, 12, 6, 23, 59, tzinfo=UTC))
     s_last_month = _mk_sub(uid, 30, played_at=datetime(2026, 11, 30, 23, 59, tzinfo=UTC))
-    all_subs = [s_this_week, s_last_week_same_month, s_last_month]
+    all_subs = [s_today, s_yesterday_same_week, s_last_week_same_month, s_last_month]
 
-    assert len(filter_by_timeframe(all_subs, "all", now=now)) == 3
-    assert len(filter_by_timeframe(all_subs, "month", now=now)) == 2
-    assert len(filter_by_timeframe(all_subs, "week", now=now)) == 1
+    assert len(filter_by_timeframe(all_subs, "all", now=now)) == 4
+    assert len(filter_by_timeframe(all_subs, "month", now=now)) == 3
+    assert len(filter_by_timeframe(all_subs, "week", now=now)) == 2
+    assert len(filter_by_timeframe(all_subs, "day", now=now)) == 1
+    assert filter_by_timeframe(all_subs, "day", now=now)[0].submission_id == s_today.submission_id
+
+    # Non-UTC IANA timezone: 2026-12-10 03:30 UTC is still 2026-12-09 22:30 EST in America/New_York
+    ny_now = datetime(2026, 12, 10, 3, 30, tzinfo=UTC)
+    ny_start, ny_end = compute_timeframe_bounds("day", tz_name="America/New_York", now=ny_now) or (
+        ny_now,
+        ny_now,
+    )
+    assert ny_start == datetime(2026, 12, 9, 5, 0, tzinfo=UTC)
+    assert ny_end == datetime(2026, 12, 10, 5, 0, tzinfo=UTC)
+    assert (
+        len(
+            filter_by_timeframe(
+                [s_today, s_yesterday_same_week],
+                "day",
+                now=ny_now,
+                tz_name="America/New_York",
+            )
+        )
+        == 2
+    )
+
+    # DST spring-forward in America/New_York (2026-03-08 is a 23-hour day: 05:00 UTC -> 04:00 UTC)
+    dst_spring = datetime(2026, 3, 8, 12, 0, tzinfo=UTC)
+    spring_bounds = compute_timeframe_bounds("day", tz_name="America/New_York", now=dst_spring)
+    assert spring_bounds == (
+        datetime(2026, 3, 8, 5, 0, tzinfo=UTC),
+        datetime(2026, 3, 9, 4, 0, tzinfo=UTC),
+    )
+
+    # DST fall-back in America/New_York (2026-11-01 is a 25-hour day: 04:00 UTC -> 05:00 UTC)
+    dst_fall = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+    fall_bounds = compute_timeframe_bounds("day", tz_name="America/New_York", now=dst_fall)
+    assert fall_bounds == (
+        datetime(2026, 11, 1, 4, 0, tzinfo=UTC),
+        datetime(2026, 11, 2, 5, 0, tzinfo=UTC),
+    )
 
 
 def test_templates_catalog_complete() -> None:
     keys = {t.key for t in GAME_TEMPLATES}
     assert keys == {
+        "squad_average",
         "squad_weighted",
         "high_score",
         "time_trial",
@@ -300,7 +345,13 @@ def test_templates_catalog_complete() -> None:
         "tournament",
         "custom",
     }
+    assert GAME_TEMPLATES[0].key == "squad_average"
+    assert get_template("squad_average") is not None
     assert get_template("squad_weighted") is not None
+    tournament_tpl = get_template("tournament")
+    custom_tpl = get_template("custom")
+    assert tournament_tpl is not None and tournament_tpl.team_strategy == "unweighted_average"
+    assert custom_tpl is not None and custom_tpl.team_strategy == "unweighted_average"
     assert get_template("nonexistent") is None
 
 

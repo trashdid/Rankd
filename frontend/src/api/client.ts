@@ -1,3 +1,5 @@
+export const AUTH_UNAUTHORIZED_EVENT = "rankd:auth:unauthorized";
+
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -46,6 +48,9 @@ export async function apiFetch<T>(
       }
     } catch {
       // ignore non-json error response
+    }
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
     }
     throw new ApiError(res.status, detail);
   }

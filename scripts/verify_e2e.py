@@ -56,14 +56,22 @@ def main() -> None:
         assert client.get("/api/game-templates").status_code == 401
         print("  [OK] Unauthenticated read endpoints return 401")
 
-        # 4. Switch to admin and verify clean 0-game state + 6 templates, then create two games
+        # 4. Switch to admin and verify clean 0-game state + 7 templates, then create two games
         switch_persona(client, "admin")
         games_initial = client.get("/api/games").json()
         assert games_initial == [], f"Expected 0 initial games, got {len(games_initial)}"
         templates = client.get("/api/game-templates").json()
         tpl_keys = {t["key"] for t in templates}
-        assert {"squad_weighted", "high_score", "time_trial", "season_points", "tournament", "custom"} == tpl_keys
-        print("  [OK] Clean 0-game initial state & 6 game templates verified")
+        assert {
+            "squad_average",
+            "squad_weighted",
+            "high_score",
+            "time_trial",
+            "season_points",
+            "tournament",
+            "custom",
+        } == tpl_keys
+        print("  [OK] Clean 0-game initial state & 7 game templates verified")
         users = client.get("/api/admin/users").json()
         by_user = {u["username"]: u["id"] for u in users}
 
@@ -151,14 +159,16 @@ def main() -> None:
         client.post("/api/submissions", json={"game_id": time_id, "score": "41.10"}, headers=CSRF).raise_for_status()
         print("  [OK] Submitted scores & verified self-edit window enforcement")
 
-        # 7. Assert exact leaderboard math & breakdown payloads
+        # 7. Assert exact leaderboard math & breakdown payloads (default timeframe is "day")
         lb_squad = client.get("/api/games/e2e-squad/leaderboard").json()
+        assert lb_squad["timeframe"] == "day", lb_squad["timeframe"]
         assert Decimal(lb_squad["teams"][0]["score"]) == Decimal("111.43"), lb_squad["teams"]
         assert lb_squad["teams"][0]["active_member_count"] == 2
         assert lb_squad["teams"][0]["total_member_count"] == 3
         assert [i["username"] for i in lb_squad["individuals"]] == ["bob", "alice"]
 
         lb_time = client.get("/api/games/e2e-timetrial/leaderboard").json()
+        assert lb_time["timeframe"] == "day", lb_time["timeframe"]
         assert lb_time["teams"] == []
         assert [i["username"] for i in lb_time["individuals"]] == ["alice", "bob"]
         assert Decimal(lb_time["individuals"][0]["score"]) == Decimal("39.85")

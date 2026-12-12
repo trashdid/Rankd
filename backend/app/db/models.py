@@ -55,7 +55,10 @@ class Game(Base):
     individual_strategy: Mapped[str] = mapped_column(String(32), nullable=False, default="average")
     teams_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     team_strategy: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="weighted_average"
+        String(32),
+        nullable=False,
+        default="unweighted_average",
+        server_default=text("'unweighted_average'"),
     )
     config_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

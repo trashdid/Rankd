@@ -29,7 +29,12 @@ import type {
   TeamAttributionMode,
   TeamStrategyName,
 } from "../types/api";
-import { formatFormulaPreview, formatRulesSummary, formatScore } from "../utils/rules";
+import {
+  formatFormulaPreview,
+  formatRulesSummary,
+  formatScore,
+  isWeightedTeamStrategy,
+} from "../utils/rules";
 
 const DEFAULT_CONFIG: GameConfig = {
   score_unit: "pts",
@@ -79,8 +84,8 @@ export function AdminPage() {
         <div>
           <h1 className="text-2xl font-bold text-white">Admin Control Panel</h1>
           <p className="text-sm text-slate-400">
-            Configure games from templates or custom rules, manage team rosters &amp; weights, and
-            moderate submissions.
+            Configure games from templates or custom rules, manage team rosters, and moderate
+            submissions.
           </p>
         </div>
 
@@ -88,7 +93,7 @@ export function AdminPage() {
           {(
             [
               { id: "games", label: "Games & Builder", icon: Gamepad2 },
-              { id: "teams", label: "Teams & Weights", icon: Users },
+              { id: "teams", label: "Teams & Rosters", icon: Users },
               { id: "moderation", label: "Moderation", icon: ShieldAlert },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
@@ -110,7 +115,7 @@ export function AdminPage() {
       </div>
 
       {tab === "games" && <GamesBuilderTab />}
-      {tab === "teams" && <TeamsWeightsTab />}
+      {tab === "teams" && <TeamsRostersTab />}
       {tab === "moderation" && <ModerationTab />}
     </div>
   );
@@ -123,7 +128,7 @@ function GamesBuilderTab() {
   const updateGame = useAdminUpdateGame();
   const deleteGame = useAdminDeleteGame();
 
-  const [selectedTemplate, setSelectedTemplate] = useState<string>("squad_weighted");
+  const [selectedTemplate, setSelectedTemplate] = useState<string>("squad_average");
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -131,10 +136,12 @@ function GamesBuilderTab() {
   const [direction, setDirection] = useState<ScoreDirection>("DESC");
   const [indivStrategy, setIndivStrategy] = useState<IndividualStrategyName>("average");
   const [teamsEnabled, setTeamsEnabled] = useState(true);
-  const [teamStrategy, setTeamStrategy] = useState<TeamStrategyName>("weighted_average");
+  const [teamStrategy, setTeamStrategy] = useState<TeamStrategyName>("unweighted_average");
   const [config, setConfig] = useState<GameConfig>(DEFAULT_CONFIG);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const weightedScoringEnabled = isWeightedTeamStrategy(teamStrategy);
 
   const applyTemplate = (tpl: GameTemplate) => {
     setSelectedTemplate(tpl.key);
@@ -312,14 +319,45 @@ function GamesBuilderTab() {
                 onChange={(e) => setTeamStrategy(e.target.value as TeamStrategyName)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-40"
               >
-                <option value="weighted_average">Weighted Average</option>
-                <option value="unweighted_average">Unweighted Average</option>
-                <option value="submission_weighted">Submission-Weighted</option>
-                <option value="sum">Sum of Members</option>
-                <option value="best">Best Member</option>
+                {weightedScoringEnabled ? (
+                  <>
+                    <option value="weighted_average">Weighted Team Average</option>
+                    <option value="submission_weighted">Submission-Weighted Average</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="unweighted_average">Unweighted Team Average</option>
+                    <option value="sum">Sum of Members</option>
+                    <option value="best">Best Member</option>
+                  </>
+                )}
               </select>
             </div>
           </div>
+
+          {teamsEnabled && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={weightedScoringEnabled}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setTeamStrategy("weighted_average");
+                    } else {
+                      setTeamStrategy("unweighted_average");
+                    }
+                  }}
+                  className="rounded border-slate-600 bg-slate-950 text-indigo-600"
+                />
+                <span>Enable weighted team scoring (optional)</span>
+              </label>
+              <p className="mt-1 text-xs text-slate-400">
+                Off by default: all active team members contribute equally. Enable to assign custom
+                per-member weights.
+              </p>
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
@@ -473,6 +511,29 @@ function GamesBuilderTab() {
                 <div className="text-xs text-slate-400">{formatRulesSummary(g)}</div>
               </div>
               <div className="flex items-center gap-2">
+                {g.teams_enabled && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateGame.mutate({
+                        id: g.id,
+                        payload: {
+                          team_strategy: isWeightedTeamStrategy(g.team_strategy)
+                            ? "unweighted_average"
+                            : "weighted_average",
+                        },
+                      })
+                    }
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                      isWeightedTeamStrategy(g.team_strategy)
+                        ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/30"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                    title="Toggle weighted team scoring"
+                  >
+                    {isWeightedTeamStrategy(g.team_strategy) ? "Weighted" : "Unweighted"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -503,13 +564,15 @@ function GamesBuilderTab() {
   );
 }
 
-function TeamsWeightsTab() {
+function TeamsRostersTab() {
   const { data: games } = useAdminGames(true);
   const { data: users } = useAdminUsers(true);
   const teamGames = (games ?? []).filter((g) => g.teams_enabled);
 
   const [selectedGameId, setSelectedGameId] = useState<string>("");
   const activeGameId = selectedGameId || teamGames[0]?.id || "";
+  const activeGame = teamGames.find((g) => g.id === activeGameId);
+  const isWeighted = activeGame ? isWeightedTeamStrategy(activeGame.team_strategy) : false;
 
   const { data: teams } = useAdminTeams(activeGameId || undefined);
   const createTeam = useAdminCreateTeam();
@@ -526,7 +589,7 @@ function TeamsWeightsTab() {
   if (teamGames.length === 0) {
     return (
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
-        Create a team-enabled game first to configure teams and member weights.
+        Create a team-enabled game first to configure teams and rosters.
       </div>
     );
   }
@@ -588,7 +651,7 @@ function TeamsWeightsTab() {
               teamId: targetTeam,
               gameId: activeGameId,
               userId: targetUser,
-              weight: assignWeight,
+              ...(isWeighted ? { weight: assignWeight } : {}),
             });
           }}
           className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
@@ -621,17 +684,19 @@ function TeamsWeightsTab() {
               ))}
             </select>
           </div>
-          <div>
-            <label className="mb-1 block text-xs text-slate-400">Weight (&gt; 0)</label>
-            <input
-              type="number"
-              step="0.05"
-              min="0.01"
-              value={assignWeight}
-              onChange={(e) => setAssignWeight(e.target.value)}
-              className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white tabular-nums"
-            />
-          </div>
+          {isWeighted && (
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">Weight (&gt; 0)</label>
+              <input
+                type="number"
+                step="0.05"
+                min="0.01"
+                value={assignWeight}
+                onChange={(e) => setAssignWeight(e.target.value)}
+                className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white tabular-nums"
+              />
+            </div>
+          )}
           <button
             type="submit"
             className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-emerald-500"
@@ -667,23 +732,25 @@ function TeamsWeightsTab() {
                       <div className="text-xs text-slate-500">@{m.username}</div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0.01"
-                        defaultValue={Number(m.weight)}
-                        onBlur={(e) => {
-                          const val = e.target.value.trim();
-                          if (val && Number(val) > 0 && Number(val) !== Number(m.weight)) {
-                            updateWeight.mutate({
-                              memberId: m.id,
-                              gameId: activeGameId,
-                              weight: val,
-                            });
-                          }
-                        }}
-                        className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-right text-xs text-white tabular-nums"
-                      />
+                      {isWeighted && (
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.01"
+                          defaultValue={Number(m.weight)}
+                          onBlur={(e) => {
+                            const val = e.target.value.trim();
+                            if (val && Number(val) > 0 && Number(val) !== Number(m.weight)) {
+                              updateWeight.mutate({
+                                memberId: m.id,
+                                gameId: activeGameId,
+                                weight: val,
+                              });
+                            }
+                          }}
+                          className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-right text-xs text-white tabular-nums"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() =>

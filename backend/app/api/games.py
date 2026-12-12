@@ -86,7 +86,7 @@ async def get_game(
 @router.get("/games/{slug}/leaderboard", response_model=LeaderboardOut)
 async def get_leaderboard(
     slug: str,
-    timeframe: Timeframe = Query(default="all"),
+    timeframe: Timeframe = Query(default="day"),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     viewer: User = Depends(require_user),

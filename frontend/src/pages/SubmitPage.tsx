@@ -2,7 +2,6 @@ import { Clock, Edit3, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ApiError } from "../api/client";
 import {
-  useAuthMe,
   useDeleteSubmission,
   useGames,
   useMySubmissions,
@@ -28,10 +27,8 @@ function StatusBadge({ status }: { status: Submission["status"] }) {
 }
 
 export function SubmitPage() {
-  const { data: auth, isLoading: authLoading } = useAuthMe();
-  const isAuthenticated = Boolean(auth?.user);
-  const { data: games } = useGames(isAuthenticated);
-  const { data: submissions, isLoading } = useMySubmissions(undefined, isAuthenticated);
+  const { data: games } = useGames(true);
+  const { data: submissions, isLoading } = useMySubmissions(undefined, true);
   const updateSub = useUpdateSubmission();
   const deleteSub = useDeleteSubmission();
 
@@ -39,27 +36,6 @@ export function SubmitPage() {
   const [editScore, setEditScore] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [rowError, setRowError] = useState<string | null>(null);
-
-  if (authLoading) {
-    return <div className="py-16 text-center text-sm text-slate-400">Loading…</div>;
-  }
-
-  if (!isAuthenticated) {
-    return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
-        <h1 className="text-xl font-bold text-white">Sign in to Submit Scores</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Authenticate to record scores and manage your recent submissions.
-        </p>
-        <a
-          href="/api/auth/login"
-          className="mt-5 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-        >
-          Sign in with Authentik
-        </a>
-      </div>
-    );
-  }
 
   const startEdit = (s: Submission) => {
     setEditingId(s.id);

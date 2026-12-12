@@ -11,6 +11,23 @@ SESSION_COOKIE_NAME = "rankd_session"
 OIDC_STATE_COOKIE_NAME = "rankd_oidc_state"
 OIDC_STATE_MAX_AGE_SECONDS = 600
 OIDC_STATE_MAX_ENTRIES = 5
+MAX_NEXT_PATH_LENGTH = 512
+
+
+def sanitize_next_path(next_path: str | None) -> str:
+    """Validate and normalize an internal relative return path, preventing open redirects."""
+    if not next_path or len(next_path) > MAX_NEXT_PATH_LENGTH:
+        return "/"
+    if not next_path.startswith("/") or next_path.startswith("//") or "\\" in next_path:
+        return "/"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in next_path):
+        return "/"
+    parsed = urlparse(next_path)
+    if parsed.scheme or parsed.netloc:
+        return "/"
+    if parsed.path == "/api" or parsed.path.startswith("/api/"):
+        return "/"
+    return next_path
 
 
 def _serializer(settings: Settings, salt: str) -> URLSafeTimedSerializer:

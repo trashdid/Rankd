@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { apiFetch } from "./client";
 import type {
   AuthMeResponse,
@@ -47,10 +48,18 @@ export function useDevSwitch() {
 
 export function useLogout() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   return useMutation({
     mutationFn: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
     onSuccess: () => {
-      void qc.invalidateQueries();
+      qc.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "auth",
+      });
+      qc.setQueryData<AuthMeResponse | undefined>(["auth", "me"], (prev) =>
+        prev ? { ...prev, user: null } : prev
+      );
+      void qc.invalidateQueries({ queryKey: ["auth", "me"] });
+      navigate("/?logged_out=1", { replace: true });
     },
   });
 }
@@ -261,12 +270,17 @@ export function useAdminAssignMember() {
       teamId: string;
       gameId: string;
       userId: string;
-      weight: string;
-    }) =>
-      apiFetch<TeamMember>(`/api/admin/teams/${teamId}/members`, {
+      weight?: string;
+    }) => {
+      const body: { user_id: string; weight?: string } = { user_id: userId };
+      if (weight !== undefined) {
+        body.weight = weight;
+      }
+      return apiFetch<TeamMember>(`/api/admin/teams/${teamId}/members`, {
         method: "PUT",
-        body: JSON.stringify({ user_id: userId, weight }),
-      }),
+        body: JSON.stringify(body),
+      });
+    },
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: ["admin", "teams", vars.gameId] });
       void qc.invalidateQueries({ queryKey: ["leaderboard"] });

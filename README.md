@@ -4,12 +4,12 @@
 
 ## Features
 
-- **Template-Driven + Fully Custom Game Builder**: Create games from 5 curated templates (*Squad Weighted Average*, *Arcade / High Score*, *Time Trial / Low-Score Wins*, *Season Points / Cumulative*, *Moderated Tournament*) or configure every rule manually with a live formula preview.
+- **Template-Driven + Fully Custom Game Builder**: Create games from 6 curated templates (*Squad Team Average*, *Squad Weighted Average*, *Arcade / High Score*, *Time Trial / Low-Score Wins*, *Season Points / Cumulative*, *Moderated Tournament*) or configure every rule manually with a live formula preview.
 - **Pluggable Exact-Decimal Scoring Engine**:
   - Score direction: `DESC` (higher wins) or `ASC` (lower wins)
   - Individual strategies: `average`, `best`, `sum`, `latest`
-  - Team strategies: `weighted_average`, `unweighted_average`, `submission_weighted`, `sum`, `best` (or solo-only)
-  - Competition ties (`1, 2, 2, 4`), timeframe filters (`All-Time`, `This Month`, `This Week`), and expandable member/submission math breakdowns.
+  - Team strategies: `unweighted_average` (default), `sum`, `best`, or opt-in weighted strategies (`weighted_average`, `submission_weighted`), plus solo-only mode
+  - Competition ties (`1, 2, 2, 4`), timeframe filters (`Today` default, `This Week`, `This Month`, `All-Time`), and expandable member/submission math breakdowns.
 - **Authentik OIDC + RBAC**: Authorization Code + PKCE login, server-signed `HttpOnly` session cookies, automatic admin sync from `AUTHENTIK_ADMIN_GROUP`, and fail-closed `DEV_AUTH_BYPASS` protection.
 - **PostgreSQL 19 Integrity**: Enforces per-game team uniqueness (`UNIQUE(game_id, user_id)`), positive member weights (`CHECK(weight > 0)`), and composite team/game foreign keys directly in the schema.
 

@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Medal, Users } from "lucide-react";
 import { Fragment, useState } from "react";
 import type { Game, IndividualEntry, TeamEntry } from "../types/api";
-import { formatScore } from "../utils/rules";
+import { formatScore, isWeightedTeamStrategy } from "../utils/rules";
 
 function RankBadge({ rank }: { rank: number | null }) {
   if (rank === null) {
@@ -165,6 +165,7 @@ export function TeamLeaderboardTable({
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const { decimals, score_unit } = game.config;
+  const showWeights = isWeightedTeamStrategy(game.team_strategy);
 
   if (teams.length === 0 && unrankedTeams.length === 0) {
     return (
@@ -229,7 +230,7 @@ export function TeamLeaderboardTable({
                         <th className="px-3 py-2">Member</th>
                         <th className="px-3 py-2 text-right">Games</th>
                         <th className="px-3 py-2 text-right">Ind. Score</th>
-                        <th className="px-3 py-2 text-right">Weight</th>
+                        {showWeights && <th className="px-3 py-2 text-right">Weight</th>}
                         <th className="px-3 py-2 text-right">Share</th>
                         <th className="px-3 py-2 text-right">Contribution</th>
                       </tr>
@@ -252,9 +253,11 @@ export function TeamLeaderboardTable({
                           <td className="px-3 py-2 text-right tabular-nums">
                             {formatScore(m.individual_score, decimals, score_unit)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {Number(m.weight).toFixed(2)}×
-                          </td>
+                          {showWeights && (
+                            <td className="px-3 py-2 text-right tabular-nums">
+                              {Number(m.weight).toFixed(2)}×
+                            </td>
+                          )}
                           <td className="px-3 py-2 text-right tabular-nums">
                             {(Number(m.effective_weight_share) * 100).toFixed(1)}%
                           </td>

@@ -3,8 +3,9 @@ import secrets
 import uuid
 from datetime import UTC, datetime
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,6 +19,7 @@ from app.auth.session import (
     clear_session_cookie,
     enforce_csrf,
     read_oidc_state_entries,
+    sanitize_next_path,
     set_oidc_state_cookie,
     set_session_cookie,
 )
@@ -33,6 +35,32 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class AuthMeResponse(BaseModel):
     user: UserOut | None
     dev_auth_bypass: bool
+    oidc_configured: bool
+
+
+ALLOWED_AUTH_ERROR_CODES = frozenset(
+    {"oidc_denied", "oidc_failed", "account_disabled", "invalid_state"}
+)
+
+
+def _auth_error_redirect(
+    error_code: str,
+    settings: Settings,
+    *,
+    remaining_states: list[dict[str, str]] | None = None,
+    clear_state_cookie: bool = False,
+    clear_session: bool = False,
+) -> RedirectResponse:
+    safe_code = error_code if error_code in ALLOWED_AUTH_ERROR_CODES else "oidc_failed"
+    target = f"{settings.auth_url.rstrip('/')}/?auth_error={safe_code}"
+    resp = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
+    if clear_session:
+        clear_session_cookie(resp, settings)
+    if remaining_states:
+        set_oidc_state_cookie(resp, remaining_states, settings)
+    elif clear_state_cookie:
+        clear_oidc_state_cookie(resp, settings)
+    return resp
 
 
 def _get_oidc(settings: Settings = Depends(get_settings)) -> AuthentikOIDCClient:
@@ -47,12 +75,14 @@ async def auth_me(
     return AuthMeResponse(
         user=UserOut.model_validate(user) if user is not None else None,
         dev_auth_bypass=settings.dev_auth_bypass,
+        oidc_configured=bool(settings.auth_issuer and settings.auth_client_id),
     )
 
 
 @router.get("/login")
 async def auth_login(
     request: Request,
+    next_path: str | None = Query(default=None, alias="next"),
     settings: Settings = Depends(get_settings),
     oidc: AuthentikOIDCClient = Depends(_get_oidc),
 ) -> RedirectResponse:
@@ -62,16 +92,31 @@ async def auth_login(
             detail="OIDC is not configured on this instance.",
         )
 
+    safe_next = sanitize_next_path(next_path)
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     code_verifier, code_challenge = generate_pkce_pair()
-    authorize_url = await oidc.build_authorize_url(
-        state=state,
-        nonce=nonce,
-        code_challenge=code_challenge,
-    )
+    try:
+        authorize_url = await oidc.build_authorize_url(
+            state=state,
+            nonce=nonce,
+            code_challenge=code_challenge,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OIDC provider is currently unreachable.",
+        ) from exc
+
     existing_entries = read_oidc_state_entries(request, settings)
-    existing_entries.append({"state": state, "nonce": nonce, "code_verifier": code_verifier})
+    existing_entries.append(
+        {
+            "state": state,
+            "nonce": nonce,
+            "code_verifier": code_verifier,
+            "next": safe_next,
+        }
+    )
     response = RedirectResponse(url=authorize_url, status_code=status.HTTP_302_FOUND)
     set_oidc_state_cookie(response, existing_entries, settings)
     return response
@@ -129,8 +174,9 @@ async def _upsert_oidc_user(
 @router.get("/callback", response_model=None)
 async def auth_callback(
     request: Request,
-    code: str = Query(...),
-    state: str = Query(...),
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     oidc: AuthentikOIDCClient = Depends(_get_oidc),
@@ -138,20 +184,38 @@ async def auth_callback(
     entries = read_oidc_state_entries(request, settings)
     matched: dict[str, str] | None = None
     remaining: list[dict[str, str]] = []
-    for entry in entries:
-        if matched is None and secrets.compare_digest(entry.get("state", ""), state):
-            matched = entry
-        else:
-            remaining.append(entry)
+    if state:
+        for entry in entries:
+            if matched is None and secrets.compare_digest(entry.get("state", ""), state):
+                matched = entry
+            else:
+                remaining.append(entry)
+    else:
+        remaining = list(entries)
 
     if matched is None:
-        err_response = JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"detail": "Invalid or expired OIDC state."},
+        return _auth_error_redirect(
+            "invalid_state",
+            settings,
+            clear_state_cookie=not entries,
         )
-        if not entries:
-            clear_oidc_state_cookie(err_response, settings)
-        return err_response
+
+    if error is not None:
+        err_code = "oidc_denied" if error == "access_denied" else "oidc_failed"
+        return _auth_error_redirect(
+            err_code,
+            settings,
+            remaining_states=remaining,
+            clear_state_cookie=not remaining,
+        )
+
+    if not code:
+        return _auth_error_redirect(
+            "oidc_failed",
+            settings,
+            remaining_states=remaining,
+            clear_state_cookie=not remaining,
+        )
 
     try:
         claims = await oidc.exchange_code_and_verify(
@@ -160,15 +224,12 @@ async def auth_callback(
             expected_nonce=matched["nonce"],
         )
     except Exception:
-        err_response = JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": "OIDC token exchange or verification failed."},
+        return _auth_error_redirect(
+            "oidc_failed",
+            settings,
+            remaining_states=remaining,
+            clear_state_cookie=not remaining,
         )
-        if remaining:
-            set_oidc_state_cookie(err_response, remaining, settings)
-        else:
-            clear_oidc_state_cookie(err_response, settings)
-        return err_response
 
     is_admin = settings.authentik_admin_group in claims.groups
     now = datetime.now(UTC)
@@ -184,18 +245,16 @@ async def auth_callback(
     )
 
     if user.is_disabled:
-        disabled_resp = JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": "Account is disabled."},
+        return _auth_error_redirect(
+            "account_disabled",
+            settings,
+            remaining_states=remaining,
+            clear_state_cookie=not remaining,
+            clear_session=True,
         )
-        clear_session_cookie(disabled_resp, settings)
-        if remaining:
-            set_oidc_state_cookie(disabled_resp, remaining, settings)
-        else:
-            clear_oidc_state_cookie(disabled_resp, settings)
-        return disabled_resp
 
-    redirect_target = f"{settings.auth_url.rstrip('/')}/"
+    safe_next = sanitize_next_path(matched.get("next"))
+    redirect_target = f"{settings.auth_url.rstrip('/')}{safe_next}"
     response = RedirectResponse(url=redirect_target, status_code=status.HTTP_302_FOUND)
     if remaining:
         set_oidc_state_cookie(response, remaining, settings)

@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from app.schemas.dto import (
     TeamUpdate,
     UserOut,
 )
+from app.scoring.domain import is_weighted_team_strategy
 
 router = APIRouter(
     prefix="/admin",
@@ -269,10 +271,19 @@ async def admin_assign_team_member(
     payload: TeamMemberAssign,
     db: AsyncSession = Depends(get_db),
 ) -> TeamMemberOut:
-    team_res = await db.execute(select(Team).where(Team.id == team_id))
+    team_res = await db.execute(
+        select(Team).where(Team.id == team_id).options(selectinload(Team.game))
+    )
     team = team_res.scalar_one_or_none()
     if team is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found.")
+
+    effective_weight = payload.effective_weight
+    if not is_weighted_team_strategy(team.game.team_strategy) and effective_weight != Decimal("1"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Custom member weights are only allowed when weighted team scoring is enabled.",
+        )
 
     user_res = await db.execute(select(User).where(User.id == payload.user_id))
     user = user_res.scalar_one_or_none()
@@ -286,14 +297,14 @@ async def admin_assign_team_member(
             team_id=team.id,
             game_id=team.game_id,
             user_id=payload.user_id,
-            weight=payload.weight,
+            weight=effective_weight,
             joined_at=datetime.now(UTC),
         )
         .on_conflict_do_update(
             constraint="uq_team_members_one_team_per_game",
             set_={
                 "team_id": team.id,
-                "weight": payload.weight,
+                "weight": effective_weight,
             },
         )
         .returning(TeamMember)
@@ -320,11 +331,23 @@ async def admin_update_member_weight(
     db: AsyncSession = Depends(get_db),
 ) -> TeamMemberOut:
     res = await db.execute(
-        select(TeamMember).where(TeamMember.id == member_id).options(selectinload(TeamMember.user))
+        select(TeamMember)
+        .where(TeamMember.id == member_id)
+        .options(
+            selectinload(TeamMember.user),
+            selectinload(TeamMember.team).selectinload(Team.game),
+        )
     )
     member = res.scalar_one_or_none()
     if member is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team member not found.")
+    if not is_weighted_team_strategy(member.team.game.team_strategy) and payload.weight != Decimal(
+        "1"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Custom member weights are only allowed when weighted team scoring is enabled.",
+        )
     member.weight = payload.weight
     await db.commit()
     await db.refresh(member)

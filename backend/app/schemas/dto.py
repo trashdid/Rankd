@@ -15,6 +15,8 @@ from app.scoring.domain import (
 
 MIN_SCORE_BOUND = Decimal("-9999999999.9999")
 MAX_SCORE_BOUND = Decimal("9999999999.9999")
+MIN_WEIGHT_BOUND = Decimal("0.0001")
+MAX_WEIGHT_BOUND = Decimal("999999.0000")
 
 
 def _validate_score_decimal(v: Decimal) -> Decimal:
@@ -25,6 +27,17 @@ def _validate_score_decimal(v: Decimal) -> Decimal:
     exponent = v.normalize().as_tuple().exponent
     if isinstance(exponent, int) and exponent < -4:
         raise ValueError("Score may have at most 4 decimal places")
+    return v
+
+
+def _validate_weight_decimal(v: Decimal) -> Decimal:
+    if not v.is_finite():
+        raise ValueError("Weight must be a finite number")
+    if v < MIN_WEIGHT_BOUND or v > MAX_WEIGHT_BOUND:
+        raise ValueError(f"Weight must be between {MIN_WEIGHT_BOUND} and {MAX_WEIGHT_BOUND}")
+    exponent = v.normalize().as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -4:
+        raise ValueError("Weight may have at most 4 decimal places")
     return v
 
 
@@ -103,7 +116,7 @@ class GameCreate(BaseModel):
     score_direction: ScoreDirection = "DESC"
     individual_strategy: IndividualStrategyName = "average"
     teams_enabled: bool = True
-    team_strategy: TeamStrategyName = "weighted_average"
+    team_strategy: TeamStrategyName = "unweighted_average"
     config: GameConfig = Field(default_factory=GameConfig)
     is_active: bool = True
 
@@ -182,11 +195,27 @@ class TeamUpdate(BaseModel):
 
 class TeamMemberAssign(BaseModel):
     user_id: UUID
-    weight: Decimal = Field(default=Decimal("1.0000"), gt=Decimal("0"), le=Decimal("999999"))
+    weight: Decimal | None = Field(default=None)
+
+    @field_validator("weight")
+    @classmethod
+    def validate_weight(cls, v: Decimal | None) -> Decimal | None:
+        if v is None:
+            return None
+        return _validate_weight_decimal(v)
+
+    @property
+    def effective_weight(self) -> Decimal:
+        return Decimal("1.0000") if self.weight is None else self.weight
 
 
 class TeamMemberWeightUpdate(BaseModel):
-    weight: Decimal = Field(gt=Decimal("0"), le=Decimal("999999"))
+    weight: Decimal
+
+    @field_validator("weight")
+    @classmethod
+    def validate_weight(cls, v: Decimal) -> Decimal:
+        return _validate_weight_decimal(v)
 
 
 class TeamMemberOut(BaseModel):
@@ -237,7 +266,14 @@ class SubmissionUpdate(BaseModel):
 
 class AdminSubmissionUpdate(SubmissionUpdate):
     status: Literal["approved", "pending", "rejected"] | None = None
-    weight: Decimal | None = Field(default=None, gt=Decimal("0"), le=Decimal("999999"))
+    weight: Decimal | None = Field(default=None)
+
+    @field_validator("weight")
+    @classmethod
+    def validate_weight(cls, v: Decimal | None) -> Decimal | None:
+        if v is None:
+            return None
+        return _validate_weight_decimal(v)
 
 
 class SubmissionOut(BaseModel):
