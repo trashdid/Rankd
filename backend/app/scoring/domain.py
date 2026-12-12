@@ -14,7 +14,13 @@ TeamStrategyName = Literal[
     "best",
 ]
 TeamAttributionMode = Literal["current_roster", "submission_snapshot"]
-Timeframe = Literal["all", "month", "week"]
+Timeframe = Literal["day", "week", "month", "all"]
+
+WEIGHTED_TEAM_STRATEGIES: frozenset[str] = frozenset({"weighted_average", "submission_weighted"})
+
+
+def is_weighted_team_strategy(strategy: str) -> bool:
+    return strategy in WEIGHTED_TEAM_STRATEGIES
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +28,7 @@ class ScoringRules:
     score_direction: ScoreDirection = "DESC"
     individual_strategy: str = "average"
     teams_enabled: bool = True
-    team_strategy: str = "weighted_average"
+    team_strategy: str = "unweighted_average"
     score_unit: str = "pts"
     decimals: int = 2
     min_submissions_per_player: int = 1

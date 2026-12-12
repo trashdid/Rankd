@@ -64,27 +64,29 @@ export function Layout({ children }: { children: ReactNode }) {
               <span>Rankd</span>
             </Link>
 
-            <nav className="flex items-center gap-1">
-              <Link
-                to="/"
-                className={navLinkClass(
-                  location.pathname === "/" || location.pathname.startsWith("/games/")
-                )}
-              >
-                <Trophy className="h-4 w-4" />
-                Leaderboards
-              </Link>
-              <Link to="/submit" className={navLinkClass(location.pathname === "/submit")}>
-                <PlusCircle className="h-4 w-4" />
-                Submit Score
-              </Link>
-              {user?.is_admin && (
-                <Link to="/admin" className={navLinkClass(location.pathname.startsWith("/admin"))}>
-                  <Shield className="h-4 w-4" />
-                  Admin
+            {user && (
+              <nav className="flex items-center gap-1">
+                <Link
+                  to="/"
+                  className={navLinkClass(
+                    location.pathname === "/" || location.pathname.startsWith("/games/")
+                  )}
+                >
+                  <Trophy className="h-4 w-4" />
+                  Leaderboards
                 </Link>
-              )}
-            </nav>
+                <Link to="/submit" className={navLinkClass(location.pathname === "/submit")}>
+                  <PlusCircle className="h-4 w-4" />
+                  Submit Score
+                </Link>
+                {user.is_admin && (
+                  <Link to="/admin" className={navLinkClass(location.pathname.startsWith("/admin"))}>
+                    <Shield className="h-4 w-4" />
+                    Admin
+                  </Link>
+                )}
+              </nav>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -108,7 +110,7 @@ export function Layout({ children }: { children: ReactNode }) {
               </>
             ) : (
               <a
-                href="/api/auth/login"
+                href={`/api/auth/login?next=${encodeURIComponent(location.pathname)}`}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-indigo-500"
               >
                 <LogIn className="h-4 w-4" />

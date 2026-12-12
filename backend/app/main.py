@@ -84,6 +84,9 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        path = scope.get("path", "")
+        is_api_path = path == "/api" or path.startswith("/api/")
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
@@ -91,6 +94,8 @@ class SecurityHeadersMiddleware:
                 headers.setdefault("X-Frame-Options", "DENY")
                 headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
                 headers.setdefault("Content-Security-Policy", CSP_POLICY)
+                if is_api_path:
+                    headers.setdefault("Cache-Control", "no-store")
                 if self.is_https:
                     headers.setdefault(
                         "Strict-Transport-Security",
@@ -142,7 +147,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Rankd API",
-        version="0.1.0",
+        version="0.3.0",
         lifespan=lifespan,
         docs_url=None if is_prod else "/docs",
         redoc_url=None if is_prod else "/redoc",

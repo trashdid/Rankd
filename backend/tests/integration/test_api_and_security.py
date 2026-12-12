@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -12,7 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.health import reset_health_cache
 from app.auth.oidc import AuthentikOIDCClient, OIDCUserClaims
-from app.auth.session import OIDC_STATE_COOKIE_NAME, SESSION_COOKIE_NAME, _serializer
+from app.auth.session import (
+    OIDC_STATE_COOKIE_NAME,
+    SESSION_COOKIE_NAME,
+    _serializer,
+    sanitize_next_path,
+)
 from app.config import Settings, get_settings
 from app.db.models import Game, ScoreSubmission, Team, TeamMember, User
 from app.main import create_app
@@ -42,7 +48,7 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
     body = health.json()
     assert body["status"] == "ok"
     assert body["database"] == "ok"
-    assert body["migration_head"] == "0002_security_hardening"
+    assert body["migration_head"] == "0003_v030_unweighted_default"
 
     # Unauthenticated read endpoints are locked down
     assert (await client.get("/api/games")).status_code == 401
@@ -57,6 +63,7 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
     assert templates.status_code == 200
     keys = {t["key"] for t in templates.json()}
     assert {
+        "squad_average",
         "squad_weighted",
         "high_score",
         "time_trial",
@@ -734,12 +741,13 @@ async def test_f09_concurrent_oidc_upserts_username_collision_and_multitab_state
     )
     assert r1.status_code == 302
 
-    # Replaying tab-1 state fails (consumed)
+    # Replaying tab-1 state fails (consumed) -> redirects safely with invalid_state
     r1_replay = await client.get(
         "/api/auth/callback?code=code-a&state=tab-1-state",
         follow_redirects=False,
     )
-    assert r1_replay.status_code == 400
+    assert r1_replay.status_code == 302
+    assert r1_replay.headers["location"].endswith("/?auth_error=invalid_state")
 
     # Tab 2 still completes callback with the same username -> disambiguated without 500
     r2 = await client.get(
@@ -976,3 +984,285 @@ async def test_leaderboard_respects_max_submissions_limit(
     finally:
         monkeypatch.delenv("LEADERBOARD_MAX_SUBMISSIONS", raising=False)
         get_settings.cache_clear()
+
+
+def test_v030_sanitize_next_path_open_redirect_fuzzing() -> None:
+    assert sanitize_next_path(None) == "/"
+    assert sanitize_next_path("") == "/"
+    assert sanitize_next_path("/submit") == "/submit"
+    assert sanitize_next_path("/games/squad-cup?tab=teams") == "/games/squad-cup?tab=teams"
+
+    for malicious in (
+        "https://evil.com",
+        "http://evil.com/submit",
+        "//evil.com",
+        "///evil.com",
+        "/\\evil.com",
+        "/submit\\evil",
+        "/submit\r\nSet-Cookie: a=b",
+        "/submit\x00evil",
+        "/submit\x7fevil",
+        "/api",
+        "/api/auth/logout",
+        "/" + ("a" * 513),
+        "javascript:alert(1)",
+    ):
+        assert sanitize_next_path(malicious) == "/", f"Failed to reject {malicious!r}"
+
+
+@pytest.mark.asyncio
+async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTH_ISSUER", "https://auth.example.com/application/o/rankd/")
+    monkeypatch.setenv("AUTH_CLIENT_ID", "rankd-client")
+    get_settings.cache_clear()
+    try:
+        me = await client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["oidc_configured"] is True
+        assert me.headers.get("Cache-Control") == "no-store"
+
+        async def fake_authorize_url(
+            self: AuthentikOIDCClient,
+            *,
+            state: str,
+            nonce: str,
+            code_challenge: str,
+        ) -> str:
+            return f"https://auth.example.com/authorize?state={state}"
+
+        async def fake_exchange(
+            self: AuthentikOIDCClient,
+            code: str,
+            code_verifier: str,
+            expected_nonce: str,
+        ) -> OIDCUserClaims:
+            if code == "bad-code":
+                raise RuntimeError("invalid grant")
+            return OIDCUserClaims(
+                sub="sub-next-test",
+                username="nextuser",
+                display_name="Next User",
+                email="next@example.com",
+                groups=("users",),
+            )
+
+        monkeypatch.setattr(AuthentikOIDCClient, "build_authorize_url", fake_authorize_url)
+        monkeypatch.setattr(AuthentikOIDCClient, "exchange_code_and_verify", fake_exchange)
+
+        # 1. Valid next path is preserved through OIDC state cookie
+        login_resp = await client.get("/api/auth/login?next=/submit", follow_redirects=False)
+        assert login_resp.status_code == 302
+        state_val = login_resp.headers["location"].split("state=")[1]
+
+        cb_resp = await client.get(
+            f"/api/auth/callback?code=good-code&state={state_val}",
+            follow_redirects=False,
+        )
+        assert cb_resp.status_code == 302
+        assert cb_resp.headers["location"] == "http://testserver/submit"
+
+        # 2. Malicious next path is sanitized back to /
+        evil_login = await client.get(
+            "/api/auth/login?next=https://evil.com/phish", follow_redirects=False
+        )
+        evil_state = evil_login.headers["location"].split("state=")[1]
+        evil_cb = await client.get(
+            f"/api/auth/callback?code=good-code&state={evil_state}",
+            follow_redirects=False,
+        )
+        assert evil_cb.status_code == 302
+        assert evil_cb.headers["location"] == "http://testserver/"
+
+        # 3. IdP access_denied consumes state cookie and redirects to allowlisted error
+        deny_login = await client.get("/api/auth/login?next=/admin", follow_redirects=False)
+        deny_state = deny_login.headers["location"].split("state=")[1]
+        deny_cb = await client.get(
+            f"/api/auth/callback?error=access_denied&error_description=<script>alert(1)</script>&state={deny_state}",
+            follow_redirects=False,
+        )
+        assert deny_cb.status_code == 302
+        assert deny_cb.headers["location"] == "http://testserver/?auth_error=oidc_denied"
+        # Replaying the consumed state fails with invalid_state
+        deny_replay = await client.get(
+            f"/api/auth/callback?code=good-code&state={deny_state}",
+            follow_redirects=False,
+        )
+        assert deny_replay.status_code == 302
+        assert deny_replay.headers["location"] == "http://testserver/?auth_error=invalid_state"
+
+        # 4. Token exchange error redirects to oidc_failed
+        fail_login = await client.get("/api/auth/login", follow_redirects=False)
+        fail_state = fail_login.headers["location"].split("state=")[1]
+        fail_cb = await client.get(
+            f"/api/auth/callback?code=bad-code&state={fail_state}",
+            follow_redirects=False,
+        )
+        assert fail_cb.status_code == 302
+        assert fail_cb.headers["location"] == "http://testserver/?auth_error=oidc_failed"
+
+        # 5. Discovery HTTP error returns 503 cleanly
+        async def broken_authorize_url(
+            self: AuthentikOIDCClient,
+            *,
+            state: str,
+            nonce: str,
+            code_challenge: str,
+        ) -> str:
+            raise httpx.ConnectError("OIDC unreachable")
+
+        monkeypatch.setattr(AuthentikOIDCClient, "build_authorize_url", broken_authorize_url)
+        down_resp = await client.get("/api/auth/login", follow_redirects=False)
+        assert down_resp.status_code == 503
+    finally:
+        monkeypatch.delenv("AUTH_ISSUER", raising=False)
+        monkeypatch.delenv("AUTH_CLIENT_ID", raising=False)
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_v030_daily_default_timeframe_and_cache_control(client: AsyncClient) -> None:
+    await _switch_persona(client, "admin")
+    g_resp = await client.post(
+        "/api/admin/games",
+        json={"slug": "daily-game", "name": "Daily Game", "teams_enabled": False},
+        headers=CSRF_HEADERS,
+    )
+    assert g_resp.status_code == 201
+    game_id = g_resp.json()["id"]
+
+    await _switch_persona(client, "alice")
+    now = datetime.now(UTC)
+    yesterday = now - timedelta(days=1, hours=1)
+    assert (
+        await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "100", "played_at": now.isoformat()},
+            headers=CSRF_HEADERS,
+        )
+    ).status_code == 201
+    assert (
+        await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "500", "played_at": yesterday.isoformat()},
+            headers=CSRF_HEADERS,
+        )
+    ).status_code == 201
+
+    # Default timeframe is "day": only today's 100 is included
+    lb_default_resp = await client.get("/api/games/daily-game/leaderboard")
+    assert lb_default_resp.status_code == 200
+    assert lb_default_resp.headers.get("Cache-Control") == "no-store"
+    lb_default = lb_default_resp.json()
+    assert lb_default["timeframe"] == "day"
+    assert lb_default["individuals"][0]["submission_count"] == 1
+    assert Decimal(lb_default["individuals"][0]["score"]) == Decimal("100.00")
+
+    # Explicit timeframe=all includes both (average 300.00)
+    lb_all = (await client.get("/api/games/daily-game/leaderboard?timeframe=all")).json()
+    assert lb_all["timeframe"] == "all"
+    assert lb_all["individuals"][0]["submission_count"] == 2
+    assert Decimal(lb_all["individuals"][0]["score"]) == Decimal("300.00")
+
+
+@pytest.mark.asyncio
+async def test_v030_optional_weights_guardrails_and_decimal_validation(
+    client: AsyncClient,
+) -> None:
+    await _switch_persona(client, "admin")
+    users = (await client.get("/api/admin/users")).json()
+    alice_id = next(u["id"] for u in users if u["username"] == "alice")
+
+    # Default game uses unweighted_average
+    g_resp = await client.post(
+        "/api/admin/games",
+        json={"slug": "unweighted-default", "name": "Unweighted Default"},
+        headers=CSRF_HEADERS,
+    )
+    assert g_resp.status_code == 201
+    assert g_resp.json()["team_strategy"] == "unweighted_average"
+    game_id = g_resp.json()["id"]
+
+    t_resp = await client.post(
+        f"/api/admin/games/{game_id}/teams",
+        json={"name": "Squad One"},
+        headers=CSRF_HEADERS,
+    )
+    assert t_resp.status_code == 201
+    team_id = t_resp.json()["id"]
+
+    # Assigning member with weight omitted / None defaults to 1.0000
+    assign_ok = await client.put(
+        f"/api/admin/teams/{team_id}/members",
+        json={"user_id": alice_id},
+        headers=CSRF_HEADERS,
+    )
+    assert assign_ok.status_code == 200
+    assert Decimal(assign_ok.json()["weight"]) == Decimal("1.0000")
+    member_id = assign_ok.json()["id"]
+
+    # Reject non-1.0 weights on unweighted games (assign + patch)
+    assign_custom = await client.put(
+        f"/api/admin/teams/{team_id}/members",
+        json={"user_id": alice_id, "weight": "2.5"},
+        headers=CSRF_HEADERS,
+    )
+    assert assign_custom.status_code == 422
+
+    patch_custom = await client.patch(
+        f"/api/admin/team-members/{member_id}",
+        json={"weight": "2.5"},
+        headers=CSRF_HEADERS,
+    )
+    assert patch_custom.status_code == 422
+
+    # Enable weighted scoring -> custom weights allowed
+    enable_w = await client.patch(
+        f"/api/admin/games/{game_id}",
+        json={"team_strategy": "weighted_average"},
+        headers=CSRF_HEADERS,
+    )
+    assert enable_w.status_code == 200
+
+    patch_ok = await client.patch(
+        f"/api/admin/team-members/{member_id}",
+        json={"weight": "2.5"},
+        headers=CSRF_HEADERS,
+    )
+    assert patch_ok.status_code == 200
+    assert Decimal(patch_ok.json()["weight"]) == Decimal("2.5000")
+
+    # Sub-precision / out-of-range / non-finite weights return 422 instead of 500
+    for bad_weight in ("0.00001", "0", "-1", "NaN", "Infinity", "1000000"):
+        r_assign = await client.put(
+            f"/api/admin/teams/{team_id}/members",
+            json={"user_id": alice_id, "weight": bad_weight},
+            headers=CSRF_HEADERS,
+        )
+        assert r_assign.status_code == 422, f"Expected 422 for assign weight={bad_weight}"
+        r_patch = await client.patch(
+            f"/api/admin/team-members/{member_id}",
+            json={"weight": bad_weight},
+            headers=CSRF_HEADERS,
+        )
+        assert r_patch.status_code == 422, f"Expected 422 for patch weight={bad_weight}"
+
+    # Submission weight validation also returns 422 for sub-precision / NaN
+    await _switch_persona(client, "alice")
+    sub = (
+        await client.post(
+            "/api/submissions",
+            json={"game_id": game_id, "score": "42"},
+            headers=CSRF_HEADERS,
+        )
+    ).json()
+    await _switch_persona(client, "admin")
+    for bad_weight in ("0.00001", "NaN", "0"):
+        r_sub_w = await client.patch(
+            f"/api/admin/submissions/{sub['id']}",
+            json={"weight": bad_weight},
+            headers=CSRF_HEADERS,
+        )
+        assert r_sub_w.status_code == 422, f"Expected 422 for sub weight={bad_weight}"

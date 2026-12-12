@@ -17,6 +17,30 @@ class GameTemplate:
 
 GAME_TEMPLATES: tuple[GameTemplate, ...] = (
     GameTemplate(
+        key="squad_average",
+        name="Squad Team Average",
+        tagline="Higher wins · Avg Individual · Unweighted Team Avg",
+        best_for="Balanced team competitions where every active member counts equally",
+        score_direction="DESC",
+        individual_strategy="average",
+        teams_enabled=True,
+        team_strategy="unweighted_average",
+        config={
+            "score_unit": "pts",
+            "decimals": 2,
+            "min_score": None,
+            "max_score": None,
+            "min_submissions_per_player": 1,
+            "min_active_members_per_team": 1,
+            "exclude_inactive_members": True,
+            "team_attribution_mode": "current_roster",
+            "edit_window_hours": 24,
+            "auto_approve": True,
+            "require_notes": False,
+            "custom_fields": [],
+        },
+    ),
+    GameTemplate(
         key="squad_weighted",
         name="Squad Weighted Average",
         tagline="Higher wins · Avg Individual · Weighted Team Avg",
@@ -120,7 +144,7 @@ GAME_TEMPLATES: tuple[GameTemplate, ...] = (
         score_direction="DESC",
         individual_strategy="average",
         teams_enabled=True,
-        team_strategy="weighted_average",
+        team_strategy="unweighted_average",
         config={
             "score_unit": "pts",
             "decimals": 2,
@@ -144,7 +168,7 @@ GAME_TEMPLATES: tuple[GameTemplate, ...] = (
         score_direction="DESC",
         individual_strategy="average",
         teams_enabled=True,
-        team_strategy="weighted_average",
+        team_strategy="unweighted_average",
         config={
             "score_unit": "pts",
             "decimals": 2,

@@ -7,7 +7,7 @@ export type TeamStrategyName =
   | "sum"
   | "best";
 export type TeamAttributionMode = "current_roster" | "submission_snapshot";
-export type Timeframe = "all" | "month" | "week";
+export type Timeframe = "day" | "week" | "month" | "all";
 export type SubmissionStatus = "approved" | "pending" | "rejected";
 
 export interface CustomFieldDef {
@@ -85,6 +85,7 @@ export interface User {
 export interface AuthMeResponse {
   user: User | null;
   dev_auth_bypass: boolean;
+  oidc_configured: boolean;
 }
 
 export interface DevPersona {

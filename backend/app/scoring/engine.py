@@ -34,12 +34,19 @@ def compute_timeframe_bounds(
     tz_name: str = "UTC",
     now: datetime | None = None,
 ) -> tuple[datetime, datetime] | None:
-    """Return [start_utc, end_utc) bounds for 'week' or 'month' in tz_name, or None for 'all'."""
+    """Return [start_utc, end_utc) bounds for day/week/month in tz_name, or None for 'all'."""
     if timeframe == "all":
         return None
 
     tz = ZoneInfo(tz_name)
     ref = (now or datetime.now(UTC)).astimezone(tz)
+
+    if timeframe == "day":
+        today = ref.date()
+        start_local = datetime(today.year, today.month, today.day, tzinfo=tz)
+        tomorrow = today + timedelta(days=1)
+        end_local = datetime(tomorrow.year, tomorrow.month, tomorrow.day, tzinfo=tz)
+        return start_local.astimezone(UTC), end_local.astimezone(UTC)
 
     if timeframe == "month":
         start_local = datetime(ref.year, ref.month, 1, tzinfo=tz)
@@ -65,29 +72,12 @@ def filter_by_timeframe(
     now: datetime | None = None,
     tz_name: str = "UTC",
 ) -> list[SubmissionRecord]:
-    if timeframe == "all":
+    bounds = compute_timeframe_bounds(timeframe, tz_name=tz_name, now=now)
+    if bounds is None:
         return list(submissions)
 
-    tz = ZoneInfo(tz_name)
-    ref = (now or datetime.now(UTC)).astimezone(tz)
-
-    if timeframe == "month":
-        return [
-            s
-            for s in submissions
-            if s.played_at.astimezone(tz).year == ref.year
-            and s.played_at.astimezone(tz).month == ref.month
-        ]
-
-    if timeframe == "week":
-        ref_iso = ref.isocalendar()
-        return [
-            s
-            for s in submissions
-            if s.played_at.astimezone(tz).isocalendar()[:2] == (ref_iso.year, ref_iso.week)
-        ]
-
-    raise ValueError(f"Unsupported timeframe: {timeframe!r}")
+    start_utc, end_utc = bounds
+    return [s for s in submissions if start_utc <= s.played_at.astimezone(UTC) < end_utc]
 
 
 def _score_sort_key(score: Decimal, direction: str) -> Decimal:

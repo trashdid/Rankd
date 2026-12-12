@@ -20,6 +20,10 @@ const TEAM_LABELS: Record<TeamStrategyName, string> = {
   best: "Best Member",
 };
 
+export function isWeightedTeamStrategy(strategy: TeamStrategyName): boolean {
+  return strategy === "weighted_average" || strategy === "submission_weighted";
+}
+
 export function formatRulesSummary(input: {
   score_direction: ScoreDirection;
   individual_strategy: IndividualStrategyName;
