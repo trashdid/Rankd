@@ -8,6 +8,7 @@ import type {
   GameCreateInput,
   GameTemplate,
   LeaderboardResponse,
+  LogoutResponse,
   Submission,
   SubmissionStatus,
   Team,
@@ -50,11 +51,23 @@ export function useLogout() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   return useMutation({
-    mutationFn: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
-    onSuccess: () => {
+    mutationFn: () => apiFetch<LogoutResponse>("/api/auth/logout", { method: "POST" }),
+    onSuccess: (data) => {
+      const auth = qc.getQueryData<AuthMeResponse>(["auth", "me"]);
       qc.removeQueries({
         predicate: (query) => query.queryKey[0] !== "auth",
       });
+
+      if (data.logout_url) {
+        window.location.replace(data.logout_url);
+        return;
+      }
+
+      if (auth?.oidc_configured && !auth.dev_auth_bypass) {
+        window.location.replace("/api/auth/login");
+        return;
+      }
+
       qc.setQueryData<AuthMeResponse | undefined>(["auth", "me"], (prev) =>
         prev ? { ...prev, user: null } : prev
       );

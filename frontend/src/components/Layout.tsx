@@ -5,9 +5,11 @@ import { useAuthMe, useDevPersonas, useDevSwitch, useLogout } from "../api/hooks
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
-  const { data: auth } = useAuthMe();
+  const { data: auth, isLoading: authLoading } = useAuthMe();
   const user = auth?.user ?? null;
   const devBypass = auth?.dev_auth_bypass ?? false;
+  const oidcEnforced = Boolean(auth?.oidc_configured && !devBypass);
+  const hasAuthError = new URLSearchParams(location.search).has("auth_error");
 
   const { data: personas } = useDevPersonas(devBypass);
   const devSwitch = useDevSwitch();
@@ -101,21 +103,25 @@ export function Layout({ children }: { children: ReactNode }) {
                 </div>
                 <button
                   type="button"
+                  disabled={logout.isPending}
                   onClick={() => logout.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 disabled:opacity-50"
                 >
                   <LogOut className="h-4 w-4" />
-                  Sign out
+                  {logout.isPending ? "Signing out…" : "Sign out"}
                 </button>
               </>
             ) : (
-              <a
-                href={`/api/auth/login?next=${encodeURIComponent(location.pathname)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-indigo-500"
-              >
-                <LogIn className="h-4 w-4" />
-                Sign in
-              </a>
+              !authLoading &&
+              (!oidcEnforced || hasAuthError) && (
+                <a
+                  href={`/api/auth/login?next=${encodeURIComponent(location.pathname)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-indigo-500"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Sign in
+                </a>
+              )
             )}
           </div>
         </div>

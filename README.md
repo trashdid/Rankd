@@ -1,6 +1,6 @@
 # Rankd
 
-**Rankd** is a self-hosted, multi-game leaderboard web application supporting customizable individual and team scoring rules, weighted team averages, expandable math breakdowns, Authentik OIDC authentication, and single-container Docker deployment.
+**Rankd** is a self-hosted, multi-game leaderboard web application supporting customizable individual and team scoring rules, weighted team averages, expandable math breakdowns, standard OpenID Connect (OIDC) authentication, and single-container Docker deployment.
 
 ## Features
 
@@ -10,7 +10,7 @@
   - Individual strategies: `average`, `best`, `sum`, `latest`
   - Team strategies: `unweighted_average` (default), `sum`, `best`, or opt-in weighted strategies (`weighted_average`, `submission_weighted`), plus solo-only mode
   - Competition ties (`1, 2, 2, 4`), timeframe filters (`Today` default, `This Week`, `This Month`, `All-Time`), and expandable member/submission math breakdowns.
-- **Authentik OIDC + RBAC**: Authorization Code + PKCE login, server-signed `HttpOnly` session cookies, automatic admin sync from `AUTHENTIK_ADMIN_GROUP`, and fail-closed `DEV_AUTH_BYPASS` protection.
+- **OpenID Connect (OIDC) + RBAC**: Provider-agnostic Authorization Code + PKCE login, RP-Initiated Logout (`end_session_endpoint`), server-signed `HttpOnly` session cookies, automatic admin sync from `AUTH_ADMIN_GROUP`, and fail-closed `DEV_AUTH_BYPASS` protection.
 - **PostgreSQL 19 Integrity**: Enforces per-game team uniqueness (`UNIQUE(game_id, user_id)`), positive member weights (`CHECK(weight > 0)`), and composite team/game foreign keys directly in the schema.
 
 ---
@@ -67,20 +67,22 @@ Rankd ships as a **single stateless container image** bundling both the compiled
 
 Rankd binds to `127.0.0.1:8000` by default and expects to sit behind a TLS-terminating reverse proxy (such as Nginx, Caddy, or Traefik):
 
-1. Start from [`deploy/nginx.conf.example`](deploy/nginx.conf.example) to configure HTTPS, request rate limiting, `client_max_body_size 64k`, and `X-Forwarded-*` headers.
-   - **Nginx Proxy Manager (NPM)**: Place `limit_req_zone` directives in `/data/nginx/custom/http_top.conf` (`http {}` context) and place `client_max_body_size 64k;` plus the `limit_req` location blocks in the Proxy Host's **Advanced** tab (`server {}` context). Avoid enabling duplicate HSTS headers in NPM since Rankd emits `Strict-Transport-Security` automatically when `AUTH_URL` uses `https://`.
+1. Start from [`deploy/nginx.conf.example`](deploy/nginx.conf.example) to configure HTTPS, request rate limiting, `client_max_body_size 64k`, and `X-Forwarded-*` headers. Avoid adding duplicate HSTS headers in your reverse proxy since Rankd emits `Strict-Transport-Security` automatically when `AUTH_URL` uses `https://`.
 2. Set `AUTH_URL=https://<your-rankd-domain>` and `DATABASE_URL` in `.env`.
 3. Set `FORWARDED_ALLOW_IPS` to the IP address or CIDR of your reverse proxy (defaults to `127.0.0.1,172.16.0.0/12` so host-local proxies reaching the container across Docker's bridge NAT are accepted).
 4. In `APP_ENV=production`, interactive OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled and `/api/health` redacts `migration_head`.
 
-### Authentik OAuth2 / OIDC Provider Setup
+### OpenID Connect (OIDC) Provider Setup
 
-1. In Authentik Admin, create a new **OAuth2/OpenID Provider**:
-   - **Client type**: Confidential
-   - **Redirect URIs**: `https://<your-rankd-domain>/api/auth/callback`
-   - **Scopes**: `openid`, `profile`, `email`, and a `groups` scope mapping (included by default in Authentik's `ak-groups` / `profile` scope or custom Property Mapping returning `groups`).
-2. Create an **Application** in Authentik linked to that provider (e.g. slug `rankd`).
-3. Create a group named `leaderboard-admins` (or set `AUTHENTIK_ADMIN_GROUP` in `.env`) and add your admin users to it.
-4. Set `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL` in `.env`.
+Rankd works with any standard OpenID Connect provider (such as Keycloak, Authentik, Authelia, Pocket ID, Okta, or Microsoft Entra ID):
+
+1. In your identity provider, create a confidential **OAuth2 / OIDC Client**:
+   - **Grant type**: Authorization Code with PKCE (`S256`)
+   - **Redirect URI**: `https://<your-rankd-domain>/api/auth/callback`
+   - **Post-logout redirect URI**: `https://<your-rankd-domain>/` (used by OIDC RP-Initiated Logout via `end_session_endpoint` to terminate the IdP session and return to the login flow)
+   - **Scopes & groups claim**: ensure the client includes `openid`, `profile`, `email`, and exposes user group membership in a claim (default `groups`, configurable via `AUTH_SCOPES` and `AUTH_GROUPS_CLAIM`—dot-delimited nested claims such as `realm_access.roles` are supported).
+2. Create an admin group named `leaderboard-admins` (or set `AUTH_ADMIN_GROUP` in `.env`) and assign your admin users to it.
+3. Set `AUTH_ISSUER` (the base issuer URL serving `/.well-known/openid-configuration`), `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, and `AUTH_URL` in `.env`.
+   - Note: If your provider distinguishes between app-only and full SSO logout flows, configure the client's logout/invalidation flow to terminate the SSO session so signing out of Rankd returns users to the identity provider login screen.
 
 > **Note**: Production boots cleanly with zero hardcoded games. Sign in as an admin to launch the First-Game Setup Wizard.

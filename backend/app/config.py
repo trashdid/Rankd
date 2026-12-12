@@ -4,6 +4,7 @@ from typing import Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -75,7 +76,12 @@ class Settings(BaseSettings):
     auth_client_secret: str = ""
     auth_secret: str = ""
     auth_url: str = "http://localhost:8000"
-    authentik_admin_group: str = "leaderboard-admins"
+    auth_admin_group: str = Field(
+        default="leaderboard-admins",
+        validation_alias=AliasChoices("AUTH_ADMIN_GROUP", "AUTHENTIK_ADMIN_GROUP"),
+    )
+    auth_scopes: str = "openid profile email groups"
+    auth_groups_claim: str = "groups"
 
     app_timezone: str = "UTC"
     session_max_age_seconds: int = 60 * 60 * 24 * 14

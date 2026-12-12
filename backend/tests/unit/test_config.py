@@ -1,5 +1,6 @@
 import pytest
 
+from app.auth.oidc import _extract_groups_claim
 from app.config import Settings, normalize_database_url
 
 
@@ -51,3 +52,25 @@ def test_settings_validate_startup_safety_rejects_invalid_database_url() -> None
     )
     with pytest.raises(RuntimeError, match="Invalid DATABASE_URL"):
         bad.validate_startup_safety()
+
+
+def test_auth_admin_group_accepts_canonical_and_legacy_env_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AUTH_ADMIN_GROUP", raising=False)
+    monkeypatch.setenv("AUTHENTIK_ADMIN_GROUP", "legacy-admins")
+    assert Settings().auth_admin_group == "legacy-admins"
+
+    monkeypatch.setenv("AUTH_ADMIN_GROUP", "oidc-admins")
+    assert Settings().auth_admin_group == "oidc-admins"
+
+
+def test_extract_groups_claim_supports_flat_and_nested_paths() -> None:
+    assert _extract_groups_claim({"groups": ["users", "admins"]}, "groups") == ("users", "admins")
+    assert _extract_groups_claim(
+        {"realm_access": {"roles": ["leaderboard-admins", "player"]}},
+        "realm_access.roles",
+    ) == ("leaderboard-admins", "player")
+    assert _extract_groups_claim({"role": "admins"}, "role") == ("admins",)
+    assert _extract_groups_claim({"groups": None}, "groups") == ()
+    assert _extract_groups_claim({}, "realm_access.roles") == ()

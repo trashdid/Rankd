@@ -21,11 +21,11 @@ DEV_PERSONAS: tuple[tuple[str, str, str, str, bool], ...] = (
 async def ensure_dev_personas(session: AsyncSession) -> dict[str, User]:
     users_by_username: dict[str, User] = {}
     for sub, username, display_name, email, is_admin in DEV_PERSONAS:
-        res = await session.execute(select(User).where(User.authentik_sub == sub))
+        res = await session.execute(select(User).where(User.oidc_sub == sub))
         user = res.scalar_one_or_none()
         if user is None:
             user = User(
-                authentik_sub=sub,
+                oidc_sub=sub,
                 username=username,
                 display_name=display_name,
                 email=email,

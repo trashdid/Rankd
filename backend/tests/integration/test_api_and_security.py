@@ -1,7 +1,9 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import httpx
@@ -12,8 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.health import reset_health_cache
-from app.auth.oidc import AuthentikOIDCClient, OIDCUserClaims
+from app.auth.oidc import OIDCClient, OIDCUserClaims
 from app.auth.session import (
+    ID_TOKEN_COOKIE_NAME,
     OIDC_STATE_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     _serializer,
@@ -48,7 +51,7 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
     body = health.json()
     assert body["status"] == "ok"
     assert body["database"] == "ok"
-    assert body["migration_head"] == "0003_v030_unweighted_default"
+    assert body["migration_head"] == "0004_generalize_oidc_sub"
 
     # Unauthenticated read endpoints are locked down
     assert (await client.get("/api/games")).status_code == 401
@@ -77,7 +80,7 @@ async def test_health_and_clean_zero_games_initial_state(client: AsyncClient) ->
 async def test_db_constraints_enforced_in_postgres(db_session: AsyncSession) -> None:
     g1 = Game(slug="game-one", name="Game One")
     g2 = Game(slug="game-two", name="Game Two")
-    u1 = User(authentik_sub="sub-1", username="u1", display_name="User 1")
+    u1 = User(oidc_sub="sub-1", username="u1", display_name="User 1")
     db_session.add_all([g1, g2, u1])
     await db_session.flush()
 
@@ -100,7 +103,7 @@ async def test_db_constraints_enforced_in_postgres(db_session: AsyncSession) -> 
     await db_session.rollback()
 
     # 3. CHECK(weight > 0)
-    u2 = User(authentik_sub="sub-2", username="u2", display_name="User 2")
+    u2 = User(oidc_sub="sub-2", username="u2", display_name="User 2")
     db_session.add(u2)
     await db_session.flush()
     db_session.add(TeamMember(team_id=t1_id, game_id=g1_id, user_id=u2.id, weight=Decimal("0")))
@@ -109,7 +112,7 @@ async def test_db_constraints_enforced_in_postgres(db_session: AsyncSession) -> 
     await db_session.rollback()
 
     # 4. Composite FK (team_id, game_id) -> teams(id, game_id) rejects mismatched game_id
-    u3 = User(authentik_sub="sub-3", username="u3", display_name="User 3")
+    u3 = User(oidc_sub="sub-3", username="u3", display_name="User 3")
     db_session.add(u3)
     await db_session.flush()
     db_session.add(TeamMember(team_id=t1_id, game_id=g2_id, user_id=u3.id, weight=Decimal("1")))
@@ -224,7 +227,7 @@ async def test_mocked_oidc_callback_upserts_user_and_syncs_admin_group(
     )
 
     claims_to_return = OIDCUserClaims(
-        sub="authentik-sub-999",
+        sub="oidc-sub-999",
         username="jdoe",
         display_name="Jane Doe",
         email="jane@example.com",
@@ -232,7 +235,7 @@ async def test_mocked_oidc_callback_upserts_user_and_syncs_admin_group(
     )
 
     async def fake_exchange(
-        self: AuthentikOIDCClient,
+        self: OIDCClient,
         code: str,
         code_verifier: str,
         expected_nonce: str,
@@ -242,7 +245,7 @@ async def test_mocked_oidc_callback_upserts_user_and_syncs_admin_group(
         assert expected_nonce == nonce
         return claims_to_return
 
-    monkeypatch.setattr(AuthentikOIDCClient, "exchange_code_and_verify", fake_exchange)
+    monkeypatch.setattr(OIDCClient, "exchange_code_and_verify", fake_exchange)
 
     client.cookies.set(OIDC_STATE_COOKIE_NAME, cookie_val)
     resp = await client.get(
@@ -258,7 +261,7 @@ async def test_mocked_oidc_callback_upserts_user_and_syncs_admin_group(
 
     # Subsequent login with admin group revoked -> immediately demoted
     claims_to_return = OIDCUserClaims(
-        sub="authentik-sub-999",
+        sub="oidc-sub-999",
         username="jdoe",
         display_name="Jane Doe",
         email="jane@example.com",
@@ -593,7 +596,8 @@ async def test_f05_server_side_session_revocation_and_user_disablement(
 
     # Logout invalidates session_version server-side
     logout_resp = await client.post("/api/auth/logout", headers=CSRF_HEADERS)
-    assert logout_resp.status_code == 204
+    assert logout_resp.status_code == 200
+    assert logout_resp.json() == {"logout_url": None}
 
     # Replaying the stolen cookie is immediately rejected
     client.cookies.clear()
@@ -700,7 +704,7 @@ async def test_f09_concurrent_oidc_upserts_username_collision_and_multitab_state
     settings = get_settings()
 
     async def fake_exchange(
-        self: AuthentikOIDCClient,
+        self: OIDCClient,
         code: str,
         code_verifier: str,
         expected_nonce: str,
@@ -721,7 +725,7 @@ async def test_f09_concurrent_oidc_upserts_username_collision_and_multitab_state
             groups=("users",),
         )
 
-    monkeypatch.setattr(AuthentikOIDCClient, "exchange_code_and_verify", fake_exchange)
+    monkeypatch.setattr(OIDCClient, "exchange_code_and_verify", fake_exchange)
 
     # Multi-tab OIDC state cookie holding two distinct login states
     multi_state_cookie = str(
@@ -758,7 +762,7 @@ async def test_f09_concurrent_oidc_upserts_username_collision_and_multitab_state
     me_b = (await client.get("/api/auth/me")).json()["user"]
     assert me_b["username"].startswith("sharedname-")
 
-    # Concurrent callbacks for the same authentik_sub succeed cleanly
+    # Concurrent callbacks for the same oidc_sub succeed cleanly
     single_cookie = str(
         _serializer(settings, salt="rankd-oidc-state-v1").dumps(
             [{"state": "race-state", "nonce": "n1", "code_verifier": "v1"}]
@@ -907,7 +911,7 @@ async def test_submission_rate_limit_enforced(
 
 
 @pytest.mark.asyncio
-async def test_is_admin_managed_by_authentik_when_oidc_active(
+async def test_is_admin_managed_by_oidc_when_oidc_active(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -925,7 +929,7 @@ async def test_is_admin_managed_by_authentik_when_oidc_active(
             headers=CSRF_HEADERS,
         )
         assert denied.status_code == 400
-        assert "Authentik" in denied.json()["detail"]
+        assert "identity provider" in denied.json()["detail"]
 
         # Local overrides (is_disabled, revoke_sessions) still work
         ok = await client.patch(
@@ -1025,7 +1029,7 @@ async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
         assert me.headers.get("Cache-Control") == "no-store"
 
         async def fake_authorize_url(
-            self: AuthentikOIDCClient,
+            self: OIDCClient,
             *,
             state: str,
             nonce: str,
@@ -1034,7 +1038,7 @@ async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
             return f"https://auth.example.com/authorize?state={state}"
 
         async def fake_exchange(
-            self: AuthentikOIDCClient,
+            self: OIDCClient,
             code: str,
             code_verifier: str,
             expected_nonce: str,
@@ -1049,8 +1053,8 @@ async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
                 groups=("users",),
             )
 
-        monkeypatch.setattr(AuthentikOIDCClient, "build_authorize_url", fake_authorize_url)
-        monkeypatch.setattr(AuthentikOIDCClient, "exchange_code_and_verify", fake_exchange)
+        monkeypatch.setattr(OIDCClient, "build_authorize_url", fake_authorize_url)
+        monkeypatch.setattr(OIDCClient, "exchange_code_and_verify", fake_exchange)
 
         # 1. Valid next path is preserved through OIDC state cookie
         login_resp = await client.get("/api/auth/login?next=/submit", follow_redirects=False)
@@ -1105,7 +1109,7 @@ async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
 
         # 5. Discovery HTTP error returns 503 cleanly
         async def broken_authorize_url(
-            self: AuthentikOIDCClient,
+            self: OIDCClient,
             *,
             state: str,
             nonce: str,
@@ -1113,7 +1117,7 @@ async def test_v030_oidc_next_path_error_handling_and_discovery_failure(
         ) -> str:
             raise httpx.ConnectError("OIDC unreachable")
 
-        monkeypatch.setattr(AuthentikOIDCClient, "build_authorize_url", broken_authorize_url)
+        monkeypatch.setattr(OIDCClient, "build_authorize_url", broken_authorize_url)
         down_resp = await client.get("/api/auth/login", follow_redirects=False)
         assert down_resp.status_code == 503
     finally:
@@ -1266,3 +1270,186 @@ async def test_v030_optional_weights_guardrails_and_decimal_validation(
             headers=CSRF_HEADERS,
         )
         assert r_sub_w.status_code == 422, f"Expected 422 for sub weight={bad_weight}"
+
+
+@pytest.mark.asyncio
+async def test_oidc_rp_initiated_logout_and_id_token_hint(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "false")
+    monkeypatch.setenv("AUTH_ISSUER", "https://auth.example.com/application/o/rankd/")
+    monkeypatch.setenv("AUTH_CLIENT_ID", "rankd-client")
+    get_settings.cache_clear()
+    try:
+
+        async def fake_discovery(
+            self: OIDCClient,
+            *,
+            force_refresh: bool = False,
+        ) -> dict[str, Any]:
+            return {
+                "authorization_endpoint": "https://auth.example.com/application/o/authorize/",
+                "token_endpoint": "https://auth.example.com/application/o/token/",
+                "jwks_uri": "https://auth.example.com/application/o/rankd/jwks/",
+                "issuer": "https://auth.example.com/application/o/rankd/",
+                "end_session_endpoint": "https://auth.example.com/application/o/rankd/end-session/",
+            }
+
+        async def fake_exchange(
+            self: OIDCClient,
+            code: str,
+            code_verifier: str,
+            expected_nonce: str,
+        ) -> OIDCUserClaims:
+            return OIDCUserClaims(
+                sub="sub-logout-test",
+                username="logoutuser",
+                display_name="Logout User",
+                email="logout@example.com",
+                groups=("users",),
+                id_token="fake.id.token.value",
+            )
+
+        monkeypatch.setattr(OIDCClient, "get_discovery", fake_discovery)
+        monkeypatch.setattr(OIDCClient, "exchange_code_and_verify", fake_exchange)
+
+        login_resp = await client.get("/api/auth/login", follow_redirects=False)
+        assert login_resp.status_code == 302
+        state_val = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
+
+        cb_resp = await client.get(
+            f"/api/auth/callback?code=good-code&state={state_val}",
+            follow_redirects=False,
+        )
+        assert cb_resp.status_code == 302
+        assert any(
+            f"{ID_TOKEN_COOKIE_NAME}=fake.id.token.value" in header
+            and "Path=/api/auth/logout" in header
+            for header in cb_resp.headers.get_list("set-cookie")
+        )
+
+        # Logout revokes Rankd session and returns IdP end_session_endpoint with id_token_hint
+        logout_resp = await client.post("/api/auth/logout", headers=CSRF_HEADERS)
+        assert logout_resp.status_code == 200
+        logout_url = logout_resp.json()["logout_url"]
+        assert logout_url is not None
+        parsed_logout = urlparse(logout_url)
+        assert parsed_logout.scheme == "https"
+        assert parsed_logout.netloc == "auth.example.com"
+        assert parsed_logout.path == "/application/o/rankd/end-session/"
+        params = parse_qs(parsed_logout.query)
+        assert params["client_id"] == ["rankd-client"]
+        assert params["post_logout_redirect_uri"] == ["http://testserver/"]
+        assert params["id_token_hint"] == ["fake.id.token.value"]
+
+        # Local session is cleared
+        me_after = await client.get("/api/auth/me")
+        assert me_after.status_code == 200
+        assert me_after.json()["user"] is None
+
+        # If discovery is unreachable during logout, local logout still succeeds cleanly
+        async def broken_discovery(
+            self: OIDCClient,
+            *,
+            force_refresh: bool = False,
+        ) -> dict[str, Any]:
+            raise httpx.ConnectError("IdP unreachable")
+
+        monkeypatch.setattr(OIDCClient, "get_discovery", broken_discovery)
+        fallback_logout = await client.post("/api/auth/logout", headers=CSRF_HEADERS)
+        assert fallback_logout.status_code == 200
+        assert fallback_logout.json() == {"logout_url": None}
+    finally:
+        monkeypatch.setenv("DEV_AUTH_BYPASS", "true")
+        monkeypatch.delenv("AUTH_ISSUER", raising=False)
+        monkeypatch.delenv("AUTH_CLIENT_ID", raising=False)
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_oidc_spa_forces_server_side_redirect_when_unauthenticated(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "index.html").write_text("<html><body><div id='root'></div></body></html>")
+    (tmp_path / "favicon.ico").write_bytes(b"icon")
+
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "false")
+    monkeypatch.setenv("AUTH_ISSUER", "https://auth.example.com/application/o/rankd/")
+    monkeypatch.setenv("AUTH_CLIENT_ID", "rankd-client")
+    get_settings.cache_clear()
+    try:
+
+        async def fake_discovery(
+            self: OIDCClient,
+            *,
+            force_refresh: bool = False,
+        ) -> dict[str, Any]:
+            return {
+                "authorization_endpoint": "https://auth.example.com/application/o/authorize/",
+                "token_endpoint": "https://auth.example.com/application/o/token/",
+                "jwks_uri": "https://auth.example.com/application/o/rankd/jwks/",
+                "issuer": "https://auth.example.com/application/o/rankd/",
+            }
+
+        async def fake_exchange(
+            self: OIDCClient,
+            code: str,
+            code_verifier: str,
+            expected_nonce: str,
+        ) -> OIDCUserClaims:
+            return OIDCUserClaims(
+                sub="sub-spa-gate",
+                username="spagate",
+                display_name="SPA Gate",
+                email="spa@example.com",
+                groups=("users",),
+            )
+
+        monkeypatch.setattr(OIDCClient, "get_discovery", fake_discovery)
+        monkeypatch.setattr(OIDCClient, "exchange_code_and_verify", fake_exchange)
+
+        app = create_app(static_dir=tmp_path)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as ac:
+            # 1. Unauthenticated root redirects directly to /api/auth/login
+            root_resp = await ac.get("/", follow_redirects=False)
+            assert root_resp.status_code == 302
+            assert root_resp.headers["location"] == "/api/auth/login?next=%2F"
+            assert root_resp.headers.get("cache-control") == "no-store"
+
+            # 2. Deep links preserve path + query in next
+            deep_resp = await ac.get("/submit?game=chess", follow_redirects=False)
+            assert deep_resp.status_code == 302
+            assert deep_resp.headers["location"] == "/api/auth/login?next=%2Fsubmit%3Fgame%3Dchess"
+
+            # 3. auth_error renders the SPA so the user sees the error without a redirect loop
+            err_resp = await ac.get("/?auth_error=oidc_denied", follow_redirects=False)
+            assert err_resp.status_code == 200
+            assert "<div id='root'></div>" in err_resp.text
+
+            # 4. Non-HTML static files are served directly without OIDC redirect
+            fav_resp = await ac.get("/favicon.ico", follow_redirects=False)
+            assert fav_resp.status_code == 200
+            assert fav_resp.content == b"icon"
+
+            # 5. Once authenticated via OIDC, root serves the SPA normally
+            login_resp = await ac.get("/api/auth/login?next=%2F", follow_redirects=False)
+            state_val = parse_qs(urlparse(login_resp.headers["location"]).query)["state"][0]
+            cb_resp = await ac.get(
+                f"/api/auth/callback?code=good-code&state={state_val}",
+                follow_redirects=False,
+            )
+            assert cb_resp.status_code == 302
+
+            authed_root = await ac.get("/", follow_redirects=False)
+            assert authed_root.status_code == 200
+            assert "<div id='root'></div>" in authed_root.text
+    finally:
+        monkeypatch.setenv("DEV_AUTH_BYPASS", "true")
+        monkeypatch.delenv("AUTH_ISSUER", raising=False)
+        monkeypatch.delenv("AUTH_CLIENT_ID", raising=False)
+        get_settings.cache_clear()

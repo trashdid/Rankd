@@ -26,7 +26,7 @@ def configure_test_env() -> None:
     os.environ["DEV_AUTH_BYPASS"] = "true"
     os.environ["AUTH_URL"] = "http://testserver"
     os.environ["AUTH_SECRET"] = "test-secret-key-at-least-32-characters-long"
-    os.environ["AUTHENTIK_ADMIN_GROUP"] = "leaderboard-admins"
+    os.environ["AUTH_ADMIN_GROUP"] = "leaderboard-admins"
     get_settings.cache_clear()
 
     alembic_cfg = Config("alembic.ini")
