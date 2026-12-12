@@ -69,8 +69,8 @@ async def admin_update_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "Administrator privileges are managed by Authentik group membership "
-                f"('{settings.authentik_admin_group}')."
+                "Administrator privileges are managed by your identity provider group membership "
+                f"('{settings.auth_admin_group}')."
             ),
         )
 

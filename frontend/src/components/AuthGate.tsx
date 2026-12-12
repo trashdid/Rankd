@@ -1,14 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Loader2, Lock, LogIn, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { AUTH_UNAUTHORIZED_EVENT } from "../api/client";
 import { useAuthMe, useDevPersonas, useDevSwitch } from "../api/hooks";
 import type { AuthMeResponse } from "../types/api";
 
-const AUTO_REDIRECT_STORAGE_KEY = "rankd_oidc_auto_redirect_at";
-const AUTO_REDIRECT_COOLDOWN_MS = 10_000;
+const AUTO_REDIRECT_STORAGE_KEY = "rankd_oidc_auto_redirect_attempts";
+const AUTO_REDIRECT_WINDOW_MS = 10_000;
+const MAX_AUTO_REDIRECT_ATTEMPTS = 3;
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   oidc_denied: "Sign-in was cancelled or denied by the identity provider.",
@@ -26,14 +27,38 @@ function buildSafeNextPath(pathname: string, search: string): string {
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
-function isRedirectCooldownActive(): boolean {
+function getRecentRedirectAttempts(): number[] {
   try {
     const raw = window.sessionStorage.getItem(AUTO_REDIRECT_STORAGE_KEY);
-    if (!raw) return false;
-    const lastTs = Number(raw);
-    return Number.isFinite(lastTs) && Date.now() - lastTs < AUTO_REDIRECT_COOLDOWN_MS;
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - AUTO_REDIRECT_WINDOW_MS;
+    return parsed.filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts) && ts > cutoff);
   } catch {
-    return false;
+    return [];
+  }
+}
+
+function isRedirectLoopDetected(): boolean {
+  return getRecentRedirectAttempts().length >= MAX_AUTO_REDIRECT_ATTEMPTS;
+}
+
+function recordRedirectAttempt(): void {
+  try {
+    const recent = getRecentRedirectAttempts();
+    recent.push(Date.now());
+    window.sessionStorage.setItem(AUTO_REDIRECT_STORAGE_KEY, JSON.stringify(recent));
+  } catch {
+    // Ignore storage failures in restricted browsing contexts
+  }
+}
+
+function clearRedirectAttempts(): void {
+  try {
+    window.sessionStorage.removeItem(AUTO_REDIRECT_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures in restricted browsing contexts
   }
 }
 
@@ -44,6 +69,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const devBypass = auth?.dev_auth_bypass ?? false;
   const { data: personas } = useDevPersonas(devBypass && !auth?.user);
   const devSwitch = useDevSwitch();
+  const hasTriggeredRedirectRef = useRef(false);
+
+  useEffect(() => {
+    if (auth?.user) {
+      hasTriggeredRedirectRef.current = false;
+      clearRedirectAttempts();
+    }
+  }, [auth?.user]);
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -76,17 +109,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
       auth.oidc_configured &&
       !auth.dev_auth_bypass &&
       !authErrorCode &&
-      !loggedOut &&
-      !isRedirectCooldownActive()
+      !isRedirectLoopDetected()
   );
 
   useEffect(() => {
-    if (!shouldAutoRedirect) return;
-    try {
-      window.sessionStorage.setItem(AUTO_REDIRECT_STORAGE_KEY, String(Date.now()));
-    } catch {
-      // Ignore storage failures in restricted browsing contexts
-    }
+    if (!shouldAutoRedirect || hasTriggeredRedirectRef.current) return;
+    hasTriggeredRedirectRef.current = true;
+    recordRedirectAttempt();
     window.location.replace(loginUrl);
   }, [shouldAutoRedirect, loginUrl]);
 

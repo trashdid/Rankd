@@ -88,6 +88,10 @@ export interface AuthMeResponse {
   oidc_configured: boolean;
 }
 
+export interface LogoutResponse {
+  logout_url: string | null;
+}
+
 export interface DevPersona {
   id: string;
   username: string;

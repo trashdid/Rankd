@@ -82,7 +82,7 @@ class User(Base):
     __table_args__ = (UniqueConstraint("username", name="uq_users_username"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    authentik_sub: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    oidc_sub: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     username: Mapped[str] = mapped_column(String(100), nullable=False)
     display_name: Mapped[str] = mapped_column(String(150), nullable=False)
     email: Mapped[str] = mapped_column(String(255), nullable=False, default="")

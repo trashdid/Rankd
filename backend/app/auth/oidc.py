@@ -21,6 +21,7 @@ class OIDCUserClaims:
     display_name: str
     email: str
     groups: tuple[str, ...]
+    id_token: str | None = None
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -30,8 +31,22 @@ def generate_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-class AuthentikOIDCClient:
-    """Async OIDC Authorization Code + PKCE client for Authentik."""
+def _extract_groups_claim(claims: dict[str, Any], claim_path: str) -> tuple[str, ...]:
+    """Extract a list/string of group names from a flat or dot-delimited OIDC claim path."""
+    current: Any = claims
+    for part in claim_path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return ()
+        current = current[part]
+    if isinstance(current, list):
+        return tuple(str(g) for g in current)
+    if isinstance(current, str) and current:
+        return (current,)
+    return ()
+
+
+class OIDCClient:
+    """Async OpenID Connect Authorization Code + PKCE client."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -95,13 +110,28 @@ class AuthentikOIDCClient:
             "response_type": "code",
             "client_id": self._settings.auth_client_id,
             "redirect_uri": self.callback_url(),
-            "scope": "openid profile email groups",
+            "scope": self._settings.auth_scopes,
             "state": state,
             "nonce": nonce,
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
         return f"{auth_endpoint}?{urlencode(params)}"
+
+    async def build_logout_url(self, *, id_token_hint: str | None = None) -> str | None:
+        discovery = await self.get_discovery()
+        end_session_endpoint = discovery.get("end_session_endpoint")
+        if not end_session_endpoint:
+            return None
+        params: dict[str, str] = {
+            "client_id": self._settings.auth_client_id,
+            "post_logout_redirect_uri": f"{self._settings.auth_url.rstrip('/')}/",
+        }
+        if id_token_hint:
+            params["id_token_hint"] = id_token_hint
+        endpoint_str = str(end_session_endpoint)
+        separator = "&" if "?" in endpoint_str else "?"
+        return f"{endpoint_str}{separator}{urlencode(params)}"
 
     async def exchange_code_and_verify(
         self,
@@ -149,9 +179,10 @@ class AuthentikOIDCClient:
         claims.validate()
 
         merged: dict[str, Any] = dict(claims)
+        groups_claim = self._settings.auth_groups_claim
         userinfo_endpoint = discovery.get("userinfo_endpoint")
         access_token = tokens.get("access_token")
-        if userinfo_endpoint and access_token and "groups" not in merged:
+        if userinfo_endpoint and access_token and not _extract_groups_claim(merged, groups_claim):
             ui_resp = await client.get(
                 str(userinfo_endpoint),
                 headers={"Authorization": f"Bearer {access_token}"},
@@ -167,8 +198,7 @@ class AuthentikOIDCClient:
         )[:100]
         display_name = str(merged.get("name") or username)[:150]
         email = str(merged.get("email") or "")[:255]
-        raw_groups = merged.get("groups") or []
-        groups = tuple(str(g) for g in raw_groups) if isinstance(raw_groups, list) else ()
+        groups = _extract_groups_claim(merged, groups_claim)
 
         return OIDCUserClaims(
             sub=sub,
@@ -176,16 +206,25 @@ class AuthentikOIDCClient:
             display_name=display_name,
             email=email,
             groups=groups,
+            id_token=id_token,
         )
 
 
-_oidc_client: AuthentikOIDCClient | None = None
+_oidc_client: OIDCClient | None = None
 
 
-def get_oidc_client(settings: Settings) -> AuthentikOIDCClient:
+def get_oidc_client(settings: Settings) -> OIDCClient:
     global _oidc_client
     if _oidc_client is None:
-        _oidc_client = AuthentikOIDCClient(settings)
+        _oidc_client = OIDCClient(settings)
+    elif _oidc_client._settings is not settings:
+        issuer_changed = _oidc_client._settings.auth_issuer != settings.auth_issuer
+        _oidc_client._settings = settings
+        if issuer_changed:
+            _oidc_client._discovery_cache = None
+            _oidc_client._discovery_expires_at = 0.0
+            _oidc_client._jwks_cache = None
+            _oidc_client._jwks_expires_at = 0.0
     return _oidc_client
 
 

@@ -13,13 +13,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user_optional
-from app.auth.oidc import AuthentikOIDCClient, generate_pkce_pair, get_oidc_client
+from app.auth.oidc import OIDCClient, generate_pkce_pair, get_oidc_client
 from app.auth.session import (
+    clear_id_token_cookie,
     clear_oidc_state_cookie,
     clear_session_cookie,
     enforce_csrf,
+    read_id_token_cookie,
     read_oidc_state_entries,
     sanitize_next_path,
+    set_id_token_cookie,
     set_oidc_state_cookie,
     set_session_cookie,
 )
@@ -36,6 +39,10 @@ class AuthMeResponse(BaseModel):
     user: UserOut | None
     dev_auth_bypass: bool
     oidc_configured: bool
+
+
+class LogoutResponse(BaseModel):
+    logout_url: str | None = None
 
 
 ALLOWED_AUTH_ERROR_CODES = frozenset(
@@ -56,6 +63,7 @@ def _auth_error_redirect(
     resp = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
     if clear_session:
         clear_session_cookie(resp, settings)
+        clear_id_token_cookie(resp, settings)
     if remaining_states:
         set_oidc_state_cookie(resp, remaining_states, settings)
     elif clear_state_cookie:
@@ -63,7 +71,7 @@ def _auth_error_redirect(
     return resp
 
 
-def _get_oidc(settings: Settings = Depends(get_settings)) -> AuthentikOIDCClient:
+def _get_oidc(settings: Settings = Depends(get_settings)) -> OIDCClient:
     return get_oidc_client(settings)
 
 
@@ -84,7 +92,7 @@ async def auth_login(
     request: Request,
     next_path: str | None = Query(default=None, alias="next"),
     settings: Settings = Depends(get_settings),
-    oidc: AuthentikOIDCClient = Depends(_get_oidc),
+    oidc: OIDCClient = Depends(_get_oidc),
 ) -> RedirectResponse:
     if not settings.auth_issuer or not settings.auth_client_id:
         raise HTTPException(
@@ -137,7 +145,7 @@ async def _upsert_oidc_user(
             pg_insert(User)
             .values(
                 id=uuid.uuid4(),
-                authentik_sub=sub,
+                oidc_sub=sub,
                 username=candidate_username,
                 display_name=display_name,
                 email=email,
@@ -146,7 +154,7 @@ async def _upsert_oidc_user(
                 last_login_at=now,
             )
             .on_conflict_do_update(
-                index_elements=[User.authentik_sub],
+                index_elements=[User.oidc_sub],
                 set_={
                     "username": candidate_username,
                     "display_name": display_name,
@@ -179,7 +187,7 @@ async def auth_callback(
     error: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
-    oidc: AuthentikOIDCClient = Depends(_get_oidc),
+    oidc: OIDCClient = Depends(_get_oidc),
 ) -> Response:
     entries = read_oidc_state_entries(request, settings)
     matched: dict[str, str] | None = None
@@ -231,7 +239,7 @@ async def auth_callback(
             clear_state_cookie=not remaining,
         )
 
-    is_admin = settings.authentik_admin_group in claims.groups
+    is_admin = settings.auth_admin_group in claims.groups
     now = datetime.now(UTC)
 
     user = await _upsert_oidc_user(
@@ -261,22 +269,35 @@ async def auth_callback(
     else:
         clear_oidc_state_cookie(response, settings)
     set_session_cookie(response, user.id, user.session_version, settings)
+    set_id_token_cookie(response, claims.id_token, settings)
     return response
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", response_model=LogoutResponse)
 async def auth_logout(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_current_user_optional),
     settings: Settings = Depends(get_settings),
-) -> None:
+    oidc: OIDCClient = Depends(_get_oidc),
+) -> LogoutResponse:
     enforce_csrf(request, settings)
+    id_token_hint = read_id_token_cookie(request)
     if current_user is not None:
         current_user.session_version += 1
         await db.commit()
     clear_session_cookie(response, settings)
+    clear_oidc_state_cookie(response, settings)
+    clear_id_token_cookie(response, settings)
+
+    logout_url: str | None = None
+    if settings.auth_issuer and settings.auth_client_id and not settings.dev_auth_bypass:
+        try:
+            logout_url = await oidc.build_logout_url(id_token_hint=id_token_hint)
+        except httpx.HTTPError:
+            logout_url = None
+    return LogoutResponse(logout_url=logout_url)
 
 
 @router.get("/dev-users", response_model=list[DevPersonaOut])

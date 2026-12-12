@@ -71,8 +71,8 @@ export function AdminPage() {
         <ShieldAlert className="mx-auto mb-3 h-8 w-8 text-rose-400" />
         <h1 className="text-xl font-bold text-white">Admin Access Required</h1>
         <p className="mt-2 text-sm text-slate-300">
-          You must belong to the configured Authentik admin group to manage games, teams, and
-          moderation.
+          You must belong to the configured identity provider admin group to manage games, teams,
+          and moderation.
         </p>
       </div>
     );

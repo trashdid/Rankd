@@ -9,9 +9,11 @@ from app.config import Settings
 
 SESSION_COOKIE_NAME = "rankd_session"
 OIDC_STATE_COOKIE_NAME = "rankd_oidc_state"
+ID_TOKEN_COOKIE_NAME = "rankd_id_token"
 OIDC_STATE_MAX_AGE_SECONDS = 600
 OIDC_STATE_MAX_ENTRIES = 5
 MAX_NEXT_PATH_LENGTH = 512
+MAX_ID_TOKEN_COOKIE_BYTES = 3800
 
 
 def sanitize_next_path(next_path: str | None) -> str:
@@ -124,6 +126,35 @@ def clear_oidc_state_cookie(response: Response, settings: Settings) -> None:
         secure=settings.cookie_secure,
         samesite="lax",
         path="/",
+    )
+
+
+def set_id_token_cookie(response: Response, id_token: str | None, settings: Settings) -> None:
+    if not id_token or len(id_token.encode("utf-8")) > MAX_ID_TOKEN_COOKIE_BYTES:
+        return
+    response.set_cookie(
+        key=ID_TOKEN_COOKIE_NAME,
+        value=id_token,
+        max_age=settings.session_max_age_seconds,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/api/auth/logout",
+    )
+
+
+def read_id_token_cookie(request: Request) -> str | None:
+    raw = request.cookies.get(ID_TOKEN_COOKIE_NAME)
+    return raw if raw else None
+
+
+def clear_id_token_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        key=ID_TOKEN_COOKIE_NAME,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/api/auth/logout",
     )
 
 
