@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -35,6 +35,9 @@ class ScoringRules:
     min_active_members_per_team: int = 1
     exclude_inactive_members: bool = True
     team_attribution_mode: TeamAttributionMode = "current_roster"
+    elo_enabled: bool = False
+    elo_initial_rating: int = 1200
+    elo_k_factor: int = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,3 +122,57 @@ class LeaderboardResult:
     individuals: tuple[IndividualRanking, ...]
     teams: tuple[TeamRanking, ...]
     unranked_teams: tuple[TeamRanking, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EloDayEvent:
+    day: date
+    daily_score: Decimal
+    daily_rank: int
+    participant_count: int
+    rating_before: Decimal
+    rating_after: Decimal
+    delta: Decimal
+    raw_delta: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class EloIndividualRanking:
+    rank: int
+    user_id: UUID
+    username: str
+    display_name: str
+    team_id: UUID | None
+    team_name: str | None
+    rating: Decimal
+    raw_rating: Decimal
+    delta: Decimal
+    peak_rating: Decimal
+    rated_days: int
+    daily_wins: int
+    history: tuple[EloDayEvent, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EloTeamRanking:
+    rank: int | None
+    team_id: UUID
+    team_name: str
+    rating: Decimal
+    raw_rating: Decimal
+    delta: Decimal
+    peak_rating: Decimal
+    rated_days: int
+    daily_wins: int
+    history: tuple[EloDayEvent, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EloLeaderboardResult:
+    initial_rating: int
+    k_factor: int
+    total_rated_individual_days: int
+    total_rated_team_days: int
+    individuals: tuple[EloIndividualRanking, ...]
+    teams: tuple[EloTeamRanking, ...]
+    unranked_teams: tuple[EloTeamRanking, ...]

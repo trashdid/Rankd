@@ -29,11 +29,19 @@ export function formatRulesSummary(input: {
   individual_strategy: IndividualStrategyName;
   teams_enabled: boolean;
   team_strategy: TeamStrategyName;
+  config?: Pick<GameConfig, "elo_enabled" | "max_submissions_per_day">;
 }): string {
   const dir = input.score_direction === "ASC" ? "Lower wins" : "Higher wins";
   const indiv = INDIV_LABELS[input.individual_strategy];
   const team = input.teams_enabled ? TEAM_LABELS[input.team_strategy] : "Solo-Only";
-  return `${dir} · ${indiv} · ${team}`;
+  const extras: string[] = [];
+  if (input.config?.max_submissions_per_day) {
+    extras.push(`${input.config.max_submissions_per_day}/day`);
+  }
+  if (input.config?.elo_enabled) {
+    extras.push("Elo");
+  }
+  return [dir, indiv, team, ...extras].join(" · ");
 }
 
 export function formatFormulaPreview(input: {
@@ -100,11 +108,17 @@ export function formatFormulaPreview(input: {
     config.edit_window_hours > 0
       ? `${config.edit_window_hours}h player self-edit/delete window`
       : "Locked immediately on submit (admin edit only)";
+  const limitText = config.max_submissions_per_day
+    ? `Max ${config.max_submissions_per_day} submission${config.max_submissions_per_day === 1 ? "" : "s"}/day`
+    : "Unlimited submissions/day";
+  const eloText = config.elo_enabled
+    ? `Daily multiplayer Elo enabled (${teams_enabled ? "individuals + teams" : "individuals"}, start ${config.elo_initial_rating}, K=${config.elo_k_factor})`
+    : "Elo ratings disabled";
 
   return {
     individual,
     team,
-    moderation: `${approveText} · ${editText}`,
+    moderation: `${approveText} · ${editText} · ${limitText} · ${eloText}`,
   };
 }
 

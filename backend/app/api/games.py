@@ -13,6 +13,10 @@ from app.db.models import Game, ScoreSubmission, Team, TeamMember, User
 from app.db.session import get_db
 from app.schemas.dto import (
     ContributingSubmissionOut,
+    EloDayEventOut,
+    EloIndividualEntryOut,
+    EloLeaderboardOut,
+    EloTeamEntryOut,
     GameConfig,
     GameOut,
     GameTemplateOut,
@@ -22,6 +26,8 @@ from app.schemas.dto import (
     TeamMemberBreakdownOut,
 )
 from app.scoring.domain import (
+    EloDayEvent,
+    EloTeamRanking,
     IndividualStrategyName,
     PlayerInfo,
     ScoreDirection,
@@ -31,6 +37,7 @@ from app.scoring.domain import (
     TeamStrategyName,
     Timeframe,
 )
+from app.scoring.elo import compute_elo_leaderboard
 from app.scoring.engine import compute_leaderboard, compute_timeframe_bounds
 from app.scoring.templates import GAME_TEMPLATES
 
@@ -83,28 +90,19 @@ async def get_game(
     return game_to_out(game)
 
 
-@router.get("/games/{slug}/leaderboard", response_model=LeaderboardOut)
-async def get_leaderboard(
-    slug: str,
-    timeframe: Timeframe = Query(default="day"),
-    db: AsyncSession = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-    viewer: User = Depends(require_user),
-) -> LeaderboardOut:
-    game_res = await db.execute(select(Game).where(Game.slug == slug))
-    game = game_res.scalar_one_or_none()
-    if game is None or (not game.is_active and not viewer.is_admin):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-
+async def _load_scoring_inputs(
+    *,
+    db: AsyncSession,
+    game: Game,
+    settings: Settings,
+    bounds: tuple[datetime, datetime] | None,
+) -> tuple[list[PlayerInfo], list[TeamInfo], list[TeamMemberInfo], list[SubmissionRecord]]:
     teams_res = await db.execute(
         select(Team)
         .where(Team.game_id == game.id)
         .options(selectinload(Team.members).selectinload(TeamMember.user))
     )
     teams_orm = list(teams_res.scalars().all())
-
-    now = datetime.now(UTC)
-    bounds = compute_timeframe_bounds(timeframe, tz_name=settings.app_timezone, now=now)
 
     subs_stmt = (
         select(
@@ -138,7 +136,6 @@ async def get_leaderboard(
     subs_res = await db.execute(subs_stmt)
     subs_rows = subs_res.all()
 
-    user_team_map: dict[object, tuple[object, str]] = {}
     team_infos: list[TeamInfo] = []
     member_infos: list[TeamMemberInfo] = []
     players_by_id: dict[object, PlayerInfo] = {}
@@ -146,7 +143,6 @@ async def get_leaderboard(
     for t in teams_orm:
         team_infos.append(TeamInfo(team_id=t.id, name=t.name))
         for m in t.members:
-            user_team_map[m.user_id] = (t.id, t.name)
             member_infos.append(
                 TeamMemberInfo(
                     team_id=t.id,
@@ -187,10 +183,35 @@ async def get_leaderboard(
             )
         )
 
+    return list(players_by_id.values()), team_infos, member_infos, submission_records
+
+
+@router.get("/games/{slug}/leaderboard", response_model=LeaderboardOut)
+async def get_leaderboard(
+    slug: str,
+    timeframe: Timeframe = Query(default="day"),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    viewer: User = Depends(require_user),
+) -> LeaderboardOut:
+    game_res = await db.execute(select(Game).where(Game.slug == slug))
+    game = game_res.scalar_one_or_none()
+    if game is None or (not game.is_active and not viewer.is_admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
+
+    now = datetime.now(UTC)
+    bounds = compute_timeframe_bounds(timeframe, tz_name=settings.app_timezone, now=now)
+    players, team_infos, member_infos, submission_records = await _load_scoring_inputs(
+        db=db,
+        game=game,
+        settings=settings,
+        bounds=bounds,
+    )
+
     rules = game_to_rules(game)
     result = compute_leaderboard(
         rules=rules,
-        players=list(players_by_id.values()),
+        players=players,
         teams=team_infos,
         members=member_infos,
         submissions=submission_records,
@@ -255,4 +276,94 @@ async def get_leaderboard(
         ],
         teams=[_serialize_team(t) for t in result.teams],
         unranked_teams=[_serialize_team(t) for t in result.unranked_teams],
+    )
+
+
+def _serialize_elo_event(ev: EloDayEvent) -> EloDayEventOut:
+    return EloDayEventOut(
+        day=ev.day,
+        daily_score=ev.daily_score,
+        daily_rank=ev.daily_rank,
+        participant_count=ev.participant_count,
+        rating_before=ev.rating_before,
+        rating_after=ev.rating_after,
+        delta=ev.delta,
+    )
+
+
+def _serialize_elo_team(tr: EloTeamRanking) -> EloTeamEntryOut:
+    return EloTeamEntryOut(
+        rank=tr.rank,
+        team_id=tr.team_id,
+        team_name=tr.team_name,
+        rating=tr.rating,
+        delta=tr.delta,
+        peak_rating=tr.peak_rating,
+        rated_days=tr.rated_days,
+        daily_wins=tr.daily_wins,
+        history=[_serialize_elo_event(ev) for ev in tr.history],
+    )
+
+
+@router.get("/games/{slug}/elo", response_model=EloLeaderboardOut)
+async def get_elo_leaderboard(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    viewer: User = Depends(require_user),
+) -> EloLeaderboardOut:
+    game_res = await db.execute(select(Game).where(Game.slug == slug))
+    game = game_res.scalar_one_or_none()
+    if game is None or (not game.is_active and not viewer.is_admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
+
+    rules = game_to_rules(game)
+    if not rules.elo_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Elo ratings are not enabled for this game.",
+        )
+
+    players, team_infos, member_infos, submission_records = await _load_scoring_inputs(
+        db=db,
+        game=game,
+        settings=settings,
+        bounds=None,
+    )
+
+    result = compute_elo_leaderboard(
+        rules=rules,
+        players=players,
+        teams=team_infos,
+        members=member_infos,
+        submissions=submission_records,
+        tz_name=settings.app_timezone,
+        max_history=settings.leaderboard_max_inline_submissions,
+    )
+
+    return EloLeaderboardOut(
+        game=game_to_out(game),
+        initial_rating=result.initial_rating,
+        k_factor=result.k_factor,
+        total_rated_individual_days=result.total_rated_individual_days,
+        total_rated_team_days=result.total_rated_team_days,
+        individuals=[
+            EloIndividualEntryOut(
+                rank=i.rank,
+                user_id=i.user_id,
+                username=i.username,
+                display_name=i.display_name,
+                team_id=i.team_id,
+                team_name=i.team_name,
+                rating=i.rating,
+                delta=i.delta,
+                peak_rating=i.peak_rating,
+                rated_days=i.rated_days,
+                daily_wins=i.daily_wins,
+                history=[_serialize_elo_event(ev) for ev in i.history],
+            )
+            for i in result.individuals
+        ],
+        teams=[_serialize_elo_team(t) for t in result.teams],
+        unranked_teams=[_serialize_elo_team(t) for t in result.unranked_teams],
     )

@@ -30,6 +30,10 @@ export interface GameConfig {
   edit_window_hours: number;
   auto_approve: boolean;
   require_notes: boolean;
+  max_submissions_per_day: number | null;
+  elo_enabled: boolean;
+  elo_initial_rating: number;
+  elo_k_factor: number;
   custom_fields: CustomFieldDef[];
 }
 
@@ -191,4 +195,52 @@ export interface LeaderboardResponse {
   individuals: IndividualEntry[];
   teams: TeamEntry[];
   unranked_teams: TeamEntry[];
+}
+
+export interface EloDayEvent {
+  day: string;
+  daily_score: string;
+  daily_rank: number;
+  participant_count: number;
+  rating_before: string;
+  rating_after: string;
+  delta: string;
+}
+
+export interface EloIndividualEntry {
+  rank: number;
+  user_id: string;
+  username: string;
+  display_name: string;
+  team_id: string | null;
+  team_name: string | null;
+  rating: string;
+  delta: string;
+  peak_rating: string;
+  rated_days: number;
+  daily_wins: number;
+  history: EloDayEvent[];
+}
+
+export interface EloTeamEntry {
+  rank: number | null;
+  team_id: string;
+  team_name: string;
+  rating: string;
+  delta: string;
+  peak_rating: string;
+  rated_days: number;
+  daily_wins: number;
+  history: EloDayEvent[];
+}
+
+export interface EloLeaderboardResponse {
+  game: Game;
+  initial_rating: number;
+  k_factor: number;
+  total_rated_individual_days: number;
+  total_rated_team_days: number;
+  individuals: EloIndividualEntry[];
+  teams: EloTeamEntry[];
+  unranked_teams: EloTeamEntry[];
 }

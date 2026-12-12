@@ -34,6 +34,9 @@ def game_to_rules(game: Game) -> ScoringRules:
         min_active_members_per_team=cfg.min_active_members_per_team,
         exclude_inactive_members=cfg.exclude_inactive_members,
         team_attribution_mode=cfg.team_attribution_mode,
+        elo_enabled=cfg.elo_enabled,
+        elo_initial_rating=cfg.elo_initial_rating,
+        elo_k_factor=cfg.elo_k_factor,
     )
 
 
