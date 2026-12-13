@@ -13,11 +13,11 @@ import { SubmitScoreModal } from "../components/SubmitScoreModal";
 import type { Timeframe } from "../types/api";
 import { formatRulesSummary } from "../utils/rules";
 
-const TIMEFRAMES: { key: Timeframe; label: string }[] = [
-  { key: "day", label: "Today" },
-  { key: "week", label: "This Week" },
-  { key: "month", label: "This Month" },
-  { key: "all", label: "All-Time" },
+const TIMEFRAMES: readonly { value: Timeframe; label: string }[] = [
+  { value: "day", label: "Today" },
+  { value: "week", label: "This Week" },
+  { value: "month", label: "This Month" },
+  { value: "all", label: "All-Time" },
 ];
 
 export function LeaderboardPage() {
@@ -107,9 +107,9 @@ export function LeaderboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header Controls */}
+      {/* Header Controls (invariant across Scores / Elo so switching never shifts the header) */}
       <div className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-2">
+        <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             <select
               aria-label="Select game"
@@ -134,7 +134,7 @@ export function LeaderboardPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
           {eloEnabled && (
             <SlidingTabs
               ariaLabel="Leaderboard view mode"
@@ -157,30 +157,11 @@ export function LeaderboardPage() {
             />
           )}
 
-          {effectiveViewMode === "scores" && (
-            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1">
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf.key}
-                  type="button"
-                  onClick={() => setTimeframe(tf.key)}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-                    timeframe === tf.key
-                      ? "bg-indigo-600 text-white"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {tf.label}
-                </button>
-              ))}
-            </div>
-          )}
-
           {auth?.user && activeGame && (
             <button
               type="button"
               onClick={() => setSubmitOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500"
             >
               <PlusCircle className="h-4 w-4" />
               Submit Score
@@ -189,9 +170,9 @@ export function LeaderboardPage() {
         </div>
       </div>
 
-      {/* Team / Individual Sliding Tab Switcher (when teams enabled) */}
-      {activeGame?.teams_enabled && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Category Switcher / Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {activeGame?.teams_enabled ? (
           <SlidingTabs
             ariaLabel="Leaderboard category"
             size="md"
@@ -200,14 +181,14 @@ export function LeaderboardPage() {
             options={[
               {
                 value: "teams",
-                label: effectiveViewMode === "elo" ? "Team Elo" : "Team Rankings",
+                label: "Teams",
                 icon: <Users className="h-4 w-4" />,
                 badge: teamCount,
                 accent: "emerald",
               },
               {
                 value: "individuals",
-                label: effectiveViewMode === "elo" ? "Individual Elo" : "Individual Rankings",
+                label: "Individuals",
                 icon:
                   effectiveViewMode === "elo" ? (
                     <TrendingUp className="h-4 w-4" />
@@ -219,97 +200,114 @@ export function LeaderboardPage() {
               },
             ]}
           />
-          <span className="text-xs text-slate-400">
-            {effectiveViewMode === "elo"
-              ? effectiveTab === "teams"
-                ? "Click any team for rating history"
-                : "Click any player for rating history"
-              : effectiveTab === "teams"
-                ? "Click any team for math breakdown"
-                : "Click any player for submissions"}
-          </span>
-        </div>
-      )}
-
-      {/* Leaderboards */}
-      {effectiveViewMode === "elo" ? (
-        eloLoading || !eloLeaderboard ? (
-          <div className="py-12 text-center text-sm text-slate-400">Calculating Elo ratings…</div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/40 px-4 py-2.5 text-xs text-slate-400">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+            {effectiveViewMode === "elo" ? (
+              <TrendingUp className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <Trophy className="h-4 w-4 text-indigo-400" />
+            )}
+            <span>{effectiveViewMode === "elo" ? "Individual Elo" : "Individual Rankings"}</span>
+          </h2>
+        )}
+        <span className="text-xs text-slate-400">
+          {effectiveViewMode === "elo"
+            ? effectiveTab === "teams"
+              ? "Click any team for rating history"
+              : "Click any player for rating history"
+            : effectiveTab === "teams"
+              ? "Click any team for math breakdown"
+              : "Click any player for submissions"}
+        </span>
+      </div>
+
+      {/* Mode Context Bar + Leaderboards */}
+      <div className="space-y-4">
+        <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/40 px-4 py-2 text-xs text-slate-400">
+          {effectiveViewMode === "elo" ? (
+            <>
               <span>
                 Daily multiplayer Elo (includes today&apos;s in-progress scores) · Start{" "}
-                <strong className="text-slate-200">{eloLeaderboard.initial_rating}</strong> ·{" "}
-                <strong className="text-slate-200">K={eloLeaderboard.k_factor}</strong>
+                <strong className="text-slate-200">
+                  {eloLeaderboard?.initial_rating ?? activeGame?.config.elo_initial_rating}
+                </strong>{" "}
+                ·{" "}
+                <strong className="text-slate-200">
+                  K={eloLeaderboard?.k_factor ?? activeGame?.config.elo_k_factor}
+                </strong>
               </span>
-              <span className="tabular-nums">
-                {eloLeaderboard.total_rated_individual_days} rated individual day
-                {eloLeaderboard.total_rated_individual_days === 1 ? "" : "s"}
-                {eloLeaderboard.game.teams_enabled
-                  ? ` · ${eloLeaderboard.total_rated_team_days} rated team day${
-                      eloLeaderboard.total_rated_team_days === 1 ? "" : "s"
-                    }`
-                  : ""}
+              {eloLeaderboard && (
+                <span className="tabular-nums">
+                  {eloLeaderboard.total_rated_individual_days} rated individual day
+                  {eloLeaderboard.total_rated_individual_days === 1 ? "" : "s"}
+                  {eloLeaderboard.game.teams_enabled
+                    ? ` · ${eloLeaderboard.total_rated_team_days} rated team day${
+                        eloLeaderboard.total_rated_team_days === 1 ? "" : "s"
+                      }`
+                    : ""}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-medium text-slate-300">Timeframe</span>
+                <SlidingTabs
+                  ariaLabel="Leaderboard timeframe"
+                  value={timeframe}
+                  onChange={setTimeframe}
+                  options={TIMEFRAMES}
+                />
+              </div>
+              <span className="hidden text-xs text-slate-400 sm:inline">
+                Showing{" "}
+                <strong className="text-slate-200">
+                  {TIMEFRAMES.find((tf) => tf.value === timeframe)?.label}
+                </strong>{" "}
+                standings
               </span>
-            </div>
-
-            {eloLeaderboard.game.teams_enabled && effectiveTab === "teams" ? (
-              <section>
-                <TeamEloTable
-                  game={eloLeaderboard.game}
-                  teams={eloLeaderboard.teams}
-                  unrankedTeams={eloLeaderboard.unranked_teams}
-                />
-              </section>
-            ) : (
-              <section>
-                {!eloLeaderboard.game.teams_enabled && (
-                  <div className="mb-3 flex items-center justify-between">
-                    <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                      <TrendingUp className="h-4 w-4 text-indigo-400" />
-                      Individual Elo Rankings
-                    </h2>
-                    <span className="text-xs text-slate-400">
-                      Click any player for rating history
-                    </span>
-                  </div>
-                )}
-                <IndividualEloTable
-                  game={eloLeaderboard.game}
-                  entries={eloLeaderboard.individuals}
-                />
-              </section>
-            )}
-          </div>
-        )
-      ) : lbLoading || !leaderboard ? (
-        <div className="py-12 text-center text-sm text-slate-400">Calculating standings…</div>
-      ) : leaderboard.game.teams_enabled && effectiveTab === "teams" ? (
-        <section>
-          <TeamLeaderboardTable
-            game={leaderboard.game}
-            teams={leaderboard.teams}
-            unrankedTeams={leaderboard.unranked_teams}
-          />
-        </section>
-      ) : (
-        <section>
-          {!leaderboard.game.teams_enabled && (
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-white">
-                <Trophy className="h-4 w-4 text-indigo-400" />
-                Individual Rankings
-              </h2>
-              <span className="text-xs text-slate-400">Click any player for submissions</span>
-            </div>
+            </>
           )}
-          <IndividualLeaderboardTable
-            game={leaderboard.game}
-            entries={leaderboard.individuals}
-          />
-        </section>
-      )}
+        </div>
+
+        {effectiveViewMode === "elo" ? (
+          eloLoading || !eloLeaderboard ? (
+            <div className="py-12 text-center text-sm text-slate-400">Calculating Elo ratings…</div>
+          ) : eloLeaderboard.game.teams_enabled && effectiveTab === "teams" ? (
+            <section>
+              <TeamEloTable
+                game={eloLeaderboard.game}
+                teams={eloLeaderboard.teams}
+                unrankedTeams={eloLeaderboard.unranked_teams}
+              />
+            </section>
+          ) : (
+            <section>
+              <IndividualEloTable
+                game={eloLeaderboard.game}
+                entries={eloLeaderboard.individuals}
+              />
+            </section>
+          )
+        ) : lbLoading || !leaderboard ? (
+          <div className="py-12 text-center text-sm text-slate-400">Calculating standings…</div>
+        ) : leaderboard.game.teams_enabled && effectiveTab === "teams" ? (
+          <section>
+            <TeamLeaderboardTable
+              game={leaderboard.game}
+              teams={leaderboard.teams}
+              unrankedTeams={leaderboard.unranked_teams}
+            />
+          </section>
+        ) : (
+          <section>
+            <IndividualLeaderboardTable
+              game={leaderboard.game}
+              entries={leaderboard.individuals}
+            />
+          </section>
+        )}
+      </div>
 
       <SubmitScoreModal
         open={submitOpen}
